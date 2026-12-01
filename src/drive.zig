@@ -1,70 +1,9 @@
 const std = @import("std");
 const c = @import("c");
-const gl = @import("gl.zig");
 const main = @import("main.zig");
 const Io = std.Io;
 
-pub fn png(io: Io, gpa: std.mem.Allocator, file: []const u8, w: usize, h: usize, rgba: []const u8) !void {
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(gpa);
-    try out.appendSlice(gpa, "\x89PNG\r\n\x1a\n");
-    var ihdr: [13]u8 = undefined;
-    std.mem.writeInt(u32, ihdr[0..4], @intCast(w), .big);
-    std.mem.writeInt(u32, ihdr[4..8], @intCast(h), .big);
-    ihdr[8] = 8;
-    ihdr[9] = 6;
-    ihdr[10] = 0;
-    ihdr[11] = 0;
-    ihdr[12] = 0;
-    try chunk(gpa, &out, "IHDR", &ihdr);
-    var raw: std.ArrayList(u8) = .empty;
-    defer raw.deinit(gpa);
-    const row = w * 4;
-    for (0..h) |y| {
-        try raw.append(gpa, 0);
-        const src = rgba[(h - 1 - y) * row ..][0..row];
-        const start = raw.items.len;
-        try raw.appendSlice(gpa, src);
-        var i: usize = start + 3;
-        while (i < raw.items.len) : (i += 4) raw.items[i] = 255;
-    }
-    var z: std.ArrayList(u8) = .empty;
-    defer z.deinit(gpa);
-    try z.appendSlice(gpa, &.{ 0x78, 0x01 });
-    var pos: usize = 0;
-    while (true) {
-        const n = @min(raw.items.len - pos, 65535);
-        const last = pos + n == raw.items.len;
-        try z.append(gpa, @intFromBool(last));
-        var hdr: [4]u8 = undefined;
-        std.mem.writeInt(u16, hdr[0..2], @intCast(n), .little);
-        std.mem.writeInt(u16, hdr[2..4], ~@as(u16, @intCast(n)), .little);
-        try z.appendSlice(gpa, &hdr);
-        try z.appendSlice(gpa, raw.items[pos..][0..n]);
-        pos += n;
-        if (last) break;
-    }
-    var adler: [4]u8 = undefined;
-    std.mem.writeInt(u32, &adler, std.hash.Adler32.hash(raw.items), .big);
-    try z.appendSlice(gpa, &adler);
-    try chunk(gpa, &out, "IDAT", z.items);
-    try chunk(gpa, &out, "IEND", "");
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = out.items });
-}
-
-fn chunk(gpa: std.mem.Allocator, out: *std.ArrayList(u8), kind: *const [4]u8, data: []const u8) !void {
-    var len: [4]u8 = undefined;
-    std.mem.writeInt(u32, &len, @intCast(data.len), .big);
-    try out.appendSlice(gpa, &len);
-    try out.appendSlice(gpa, kind);
-    try out.appendSlice(gpa, data);
-    var crc = std.hash.Crc32.init();
-    crc.update(kind);
-    crc.update(data);
-    var sum: [4]u8 = undefined;
-    std.mem.writeInt(u32, &sum, crc.final(), .big);
-    try out.appendSlice(gpa, &sum);
-}
+const Cmd = enum { open, drop, wait, move, down, up, click, dbl, drag, leave, key, resize, shot, state, expect, waitfor, mark, nowplaying, cache, quit };
 
 pub const Driver = struct {
     app: *main.App,
@@ -223,11 +162,15 @@ pub const Driver = struct {
         _ = c.SDL_GetWindowSizeInPixels(app.window, &w, &h);
         const px = app.gpa.alloc(u8, @intCast(w * h * 4)) catch return;
         defer app.gpa.free(px);
-        gl.f.BindFramebuffer(c.GL_READ_FRAMEBUFFER, app.r.target);
-        gl.f.PixelStorei(c.GL_PACK_ALIGNMENT, 1);
-        gl.f.ReadPixels(0, 0, w, h, c.GL_RGBA, c.GL_UNSIGNED_BYTE, px.ptr);
+        c.glBindFramebuffer(c.GL_READ_FRAMEBUFFER, app.r.target);
+        c.glPixelStorei(c.GL_PACK_ALIGNMENT, 1);
+        c.glReadPixels(0, 0, w, h, c.GL_RGBA, c.GL_UNSIGNED_BYTE, px.ptr);
         if (std.fs.path.dirname(file)) |d| Io.Dir.cwd().createDirPath(app.io, d) catch {};
-        png(app.io, app.gpa, file, @intCast(w), @intCast(h), px) catch |e| return self.fail("shot {s}: {s}", .{ file, @errorName(e) });
+        var name: [1024]u8 = undefined;
+        const z = std.mem.printSentinel(&name, "{s}", .{file}, 0) catch return;
+        const surface = c.SDL_CreateSurfaceFrom(w, h, c.SDL_PIXELFORMAT_XBGR8888, px.ptr, w * 4) orelse return self.fail("shot {s}", .{file});
+        defer c.SDL_DestroySurface(surface);
+        if (!c.SDL_FlipSurface(surface, c.SDL_FLIP_VERTICAL) or !c.SDL_SavePNG(surface, z.ptr)) return self.fail("shot {s}: {s}", .{ file, c.SDL_GetError() });
         self.say("shot {s} {d}x{d}", .{ file, w, h });
     }
 
@@ -259,84 +202,82 @@ pub const Driver = struct {
         }
         @memcpy(words[0..m], expanded[0..m]);
         n = m;
-        const cmd = words[0];
+        const cmd = std.meta.stringToEnum(Cmd, words[0]) orelse return self.fail("unknown command: {s}", .{trimmed});
         const args = words[1..n];
-        const num = struct {
-            fn f(s: []const u8) f32 {
-                return std.fmt.parseFloat(f32, s) catch 0;
-            }
-        }.f;
-        if (std.mem.eql(u8, cmd, "open") and n == 2) {
-            self.app.open(args[0]);
-        } else if (std.mem.eql(u8, cmd, "drop") and n == 2) {
-            var ev: c.SDL_Event = std.mem.zeroes(c.SDL_Event);
-            ev.type = c.SDL_EVENT_DROP_FILE;
-            ev.drop.windowID = c.SDL_GetWindowID(self.app.window);
-            ev.drop.data = c.SDL_strdup((std.mem.printSentinel(&bufs[15], "{s}", .{args[0]}, 0) catch return).ptr);
-            self.push(&ev);
-            self.app.pump(0);
-        } else if (std.mem.eql(u8, cmd, "wait") and n == 2) {
-            self.wait(@intFromFloat(num(args[0])));
-        } else if (std.mem.eql(u8, cmd, "move") and n == 3) {
-            self.mouse(c.SDL_EVENT_MOUSE_MOTION, num(args[0]), num(args[1]), 0);
-        } else if (std.mem.eql(u8, cmd, "down") and n == 3) {
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_DOWN, num(args[0]), num(args[1]), 1);
-        } else if (std.mem.eql(u8, cmd, "up") and n == 3) {
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_UP, num(args[0]), num(args[1]), 1);
-        } else if (std.mem.eql(u8, cmd, "click") and n == 3) {
-            self.mouse(c.SDL_EVENT_MOUSE_MOTION, num(args[0]), num(args[1]), 0);
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_DOWN, num(args[0]), num(args[1]), 1);
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_UP, num(args[0]), num(args[1]), 1);
-        } else if (std.mem.eql(u8, cmd, "dbl") and n == 3) {
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_DOWN, num(args[0]), num(args[1]), 1);
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_UP, num(args[0]), num(args[1]), 1);
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_DOWN, num(args[0]), num(args[1]), 2);
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_UP, num(args[0]), num(args[1]), 2);
-        } else if (std.mem.eql(u8, cmd, "drag") and n == 5) {
-            const x0 = num(args[0]);
-            const y0 = num(args[1]);
-            const x1 = num(args[2]);
-            const y1 = num(args[3]);
-            self.mouse(c.SDL_EVENT_MOUSE_MOTION, x0, y0, 0);
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_DOWN, x0, y0, 1);
-            for (1..9) |i| {
-                const k: f32 = @as(f32, @floatFromInt(i)) / 8;
-                self.mouse(c.SDL_EVENT_MOUSE_MOTION, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, 0);
-            }
-            self.mouse(c.SDL_EVENT_MOUSE_BUTTON_UP, x1, y1, 1);
-        } else if (std.mem.eql(u8, cmd, "leave") and n == 1) {
-            var ev: c.SDL_Event = std.mem.zeroes(c.SDL_Event);
-            ev.type = c.SDL_EVENT_WINDOW_MOUSE_LEAVE;
-            ev.window.windowID = c.SDL_GetWindowID(self.app.window);
-            self.push(&ev);
-            self.app.pump(0);
-        } else if (std.mem.eql(u8, cmd, "key") and n == 2) {
-            self.key(args[0]);
-        } else if (std.mem.eql(u8, cmd, "resize") and n == 3) {
-            _ = c.SDL_SetWindowSize(self.app.window, @intFromFloat(num(args[0])), @intFromFloat(num(args[1])));
-            _ = c.SDL_SyncWindow(self.app.window);
-            self.app.pump(0);
-        } else if (std.mem.eql(u8, cmd, "shot") and n == 2) {
-            self.shot(args[0]);
-        } else if (std.mem.eql(u8, cmd, "state") and n == 1) {
-            var buf: [2048]u8 = undefined;
-            self.say("state {s}", .{self.app.stateLine(&buf)});
-        } else if (std.mem.eql(u8, cmd, "expect") and n >= 2) {
-            self.expect(args, 0);
-        } else if (std.mem.eql(u8, cmd, "waitfor") and n >= 3) {
-            self.expect(args[0 .. args.len - 1], @intFromFloat(num(args[args.len - 1])));
-        } else if (std.mem.eql(u8, cmd, "mark") and n == 1) {
-            self.app.mark();
-        } else if (std.mem.eql(u8, cmd, "nowplaying") and n == 1) {
-            var buf: [512]u8 = undefined;
-            self.say("nowplaying {s}", .{self.app.nowPlaying(&buf)});
-        } else if (std.mem.eql(u8, cmd, "cache") and n == 2) {
-            self.app.useCache(args[0]);
-        } else if (std.mem.eql(u8, cmd, "quit") and n == 1) {
-            self.app.quit = true;
-        } else {
-            self.fail("unknown command: {s}", .{trimmed});
+        const want: usize = switch (cmd) {
+            .leave, .state, .mark, .nowplaying, .quit => 0,
+            .open, .drop, .wait, .key, .shot, .cache, .expect => 1,
+            .move, .down, .up, .click, .dbl, .resize, .waitfor => 2,
+            .drag => 4,
+        };
+        const at_least = cmd == .expect or cmd == .waitfor;
+        if (args.len < want or (!at_least and args.len != want)) return self.fail("bad arguments: {s}", .{trimmed});
+        var v: [4]f32 = @splat(0);
+        for (args[0..@min(args.len, 4)], 0..) |a, k| v[k] = std.fmt.parseFloat(f32, a) catch 0;
+        switch (cmd) {
+            .open => self.app.open(args[0]),
+            .drop => {
+                var ev: c.SDL_Event = std.mem.zeroes(c.SDL_Event);
+                ev.type = c.SDL_EVENT_DROP_FILE;
+                ev.drop.windowID = c.SDL_GetWindowID(self.app.window);
+                ev.drop.data = c.SDL_strdup((std.mem.printSentinel(&bufs[15], "{s}", .{args[0]}, 0) catch return).ptr);
+                self.push(&ev);
+                self.app.pump(0);
+            },
+            .wait => self.wait(@intFromFloat(v[0])),
+            .move => self.mouse(c.SDL_EVENT_MOUSE_MOTION, v[0], v[1], 0),
+            .down => self.mouse(c.SDL_EVENT_MOUSE_BUTTON_DOWN, v[0], v[1], 1),
+            .up => self.mouse(c.SDL_EVENT_MOUSE_BUTTON_UP, v[0], v[1], 1),
+            .click => {
+                self.mouse(c.SDL_EVENT_MOUSE_MOTION, v[0], v[1], 0);
+                self.press(v[0], v[1], 1);
+            },
+            .dbl => {
+                self.press(v[0], v[1], 1);
+                self.press(v[0], v[1], 2);
+            },
+            .drag => {
+                self.mouse(c.SDL_EVENT_MOUSE_MOTION, v[0], v[1], 0);
+                self.mouse(c.SDL_EVENT_MOUSE_BUTTON_DOWN, v[0], v[1], 1);
+                for (1..9) |k| {
+                    const f: f32 = @as(f32, @floatFromInt(k)) / 8;
+                    self.mouse(c.SDL_EVENT_MOUSE_MOTION, v[0] + (v[2] - v[0]) * f, v[1] + (v[3] - v[1]) * f, 0);
+                }
+                self.mouse(c.SDL_EVENT_MOUSE_BUTTON_UP, v[2], v[3], 1);
+            },
+            .leave => {
+                var ev: c.SDL_Event = std.mem.zeroes(c.SDL_Event);
+                ev.type = c.SDL_EVENT_WINDOW_MOUSE_LEAVE;
+                ev.window.windowID = c.SDL_GetWindowID(self.app.window);
+                self.push(&ev);
+                self.app.pump(0);
+            },
+            .key => self.key(args[0]),
+            .resize => {
+                _ = c.SDL_SetWindowSize(self.app.window, @intFromFloat(v[0]), @intFromFloat(v[1]));
+                _ = c.SDL_SyncWindow(self.app.window);
+                self.app.pump(0);
+            },
+            .shot => self.shot(args[0]),
+            .state => {
+                var buf: [2048]u8 = undefined;
+                self.say("state {s}", .{self.app.stateLine(&buf)});
+            },
+            .expect => self.expect(args, 0),
+            .waitfor => self.expect(args[0 .. args.len - 1], @intFromFloat(std.fmt.parseFloat(f32, args[args.len - 1]) catch 0)),
+            .mark => self.app.mark(),
+            .nowplaying => {
+                var buf: [512]u8 = undefined;
+                self.say("nowplaying {s}", .{self.app.nowPlaying(&buf)});
+            },
+            .cache => self.app.useCache(args[0]),
+            .quit => self.app.quit = true,
         }
+    }
+
+    fn press(self: *Driver, x: f32, y: f32, clicks: u8) void {
+        self.mouse(c.SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, clicks);
+        self.mouse(c.SDL_EVENT_MOUSE_BUTTON_UP, x, y, clicks);
     }
 
     pub fn run(self: *Driver, script: []const u8) void {
