@@ -1,5 +1,4 @@
-wait 400
-expect shape=drop has_file=0
+waitfor shape=drop has_file=0 2000
 shot $SHOTS/dropzone.png
 click @center
 drop $MEDIA/video/ep2.mp4

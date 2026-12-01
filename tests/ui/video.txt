@@ -1,6 +1,6 @@
 open $MEDIA/video/ep1.mkv
 waitfor shape=video paused=0 5000
-expect aspect~1.78 subs=2 sid=1
+waitfor aspect~1.78 subs=2 sid=1 2000
 move @center
 wait 200
 expect pill=1
