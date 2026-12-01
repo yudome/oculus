@@ -79,7 +79,6 @@ pub const App = struct {
     applied_h: i64 = 0,
     drop_at: u64 = 0,
     mouse_x: f32 = -1,
-    mouse_y: f32 = -1,
     mouse_in: bool = false,
     last_motion: u64 = 0,
     alpha: f32 = 0,
@@ -100,8 +99,6 @@ pub const App = struct {
     last_tick: u64 = 0,
     thumb_tex: c.GLuint = 0,
     thumb_bucket: i64 = -1,
-    thumb_w: u32 = 0,
-    thumb_h: u32 = 0,
     thumbs_for: u32 = 0,
     cursor_hidden: bool = false,
     ui_sig: u64 = 0,
@@ -112,7 +109,6 @@ pub const App = struct {
     driving: bool = false,
     titlebar: f32 = top_inset,
     live: bool = false,
-    live_block: bool = false,
     live_w: c_int = 0,
     live_at: u64 = 0,
     live_h: c_int = 0,
@@ -130,10 +126,6 @@ pub const App = struct {
 
     fn path(self: *const App) [:0]const u8 {
         return self.path_buf[0..self.path_len :0];
-    }
-
-    fn kind(self: *const App) player.Kind {
-        return if (self.has_file) self.mp.kind else .none;
     }
 
     fn floating(self: *const App) bool {
@@ -192,19 +184,12 @@ pub const App = struct {
         _ = c.SDL_SetHint(c.SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         _ = c.SDL_SetHint(c.SDL_HINT_VIDEO_WAYLAND_ALLOW_LIBDECOR, "0");
         if (!c.SDL_Init(c.SDL_INIT_VIDEO)) return sdlError("SDL_Init");
-        _ = c.SDL_GL_SetAttribute(c.SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-        _ = c.SDL_GL_SetAttribute(c.SDL_GL_CONTEXT_MINOR_VERSION, 3);
-        _ = c.SDL_GL_SetAttribute(c.SDL_GL_CONTEXT_PROFILE_MASK, c.SDL_GL_CONTEXT_PROFILE_CORE);
-        _ = c.SDL_GL_SetAttribute(c.SDL_GL_CONTEXT_FLAGS, c.SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-        _ = c.SDL_GL_SetAttribute(c.SDL_GL_DOUBLEBUFFER, 1);
-        _ = c.SDL_GL_SetAttribute(c.SDL_GL_DEPTH_SIZE, 0);
-        _ = c.SDL_GL_SetAttribute(c.SDL_GL_STENCIL_SIZE, 0);
+        for ([_][2]c_int{ .{ c.SDL_GL_CONTEXT_MAJOR_VERSION, 3 }, .{ c.SDL_GL_CONTEXT_MINOR_VERSION, 3 }, .{ c.SDL_GL_CONTEXT_PROFILE_MASK, c.SDL_GL_CONTEXT_PROFILE_CORE }, .{ c.SDL_GL_CONTEXT_FLAGS, c.SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG }, .{ c.SDL_GL_DEPTH_SIZE, 0 } }) |a| _ = c.SDL_GL_SetAttribute(@intCast(a[0]), a[1]);
         const flags = c.SDL_WINDOW_OPENGL | c.SDL_WINDOW_HIGH_PIXEL_DENSITY | c.SDL_WINDOW_HIDDEN;
         const window = c.SDL_CreateWindow("Oculus", @intFromFloat(dropzone.width), @intFromFloat(dropzone.height + top_inset), flags) orelse return sdlError("SDL_CreateWindow");
         const ctx = c.SDL_GL_CreateContext(window) orelse return sdlError("SDL_GL_CreateContext");
         _ = c.SDL_GL_MakeCurrent(window, ctx);
         _ = c.SDL_GL_SetSwapInterval(1);
-        try gl.load();
         self.* = .{
             .gpa = gpa,
             .io = io,
@@ -460,7 +445,6 @@ pub const App = struct {
 
     fn mouseDown(self: *App, x: f32, y: f32, clicks: u8) void {
         self.mouse_x = x;
-        self.mouse_y = y;
         self.poke();
         if (self.shape == .drop) {
             if (y >= self.inset()) self.openDialog();
@@ -519,7 +503,6 @@ pub const App = struct {
 
     fn mouseMove(self: *App, x: f32, y: f32) void {
         self.mouse_x = x;
-        self.mouse_y = y;
         self.mouse_in = true;
         self.poke();
         const l = self.layout();
@@ -531,13 +514,8 @@ pub const App = struct {
             .volume => self.mp.setVolume(l.volumeValue(x)),
             .none => {},
         }
-        self.hover = if (self.shape == .drop or (self.floating() and !self.pillTargetIgnoringHover())) .none else l.hit(x, y);
-        if (self.hover == .none and self.floating() and l.body.contains(x, y)) self.hover = .body;
+        self.hover = if (self.shape == .drop) .none else l.hit(x, y);
         self.pop_hover = if (self.pop != .none) self.popLayout(&l).hit(x, y) else null;
-    }
-
-    fn pillTargetIgnoringHover(self: *const App) bool {
-        return self.alpha > 0.05 or now() -| self.last_motion < idle_ms;
     }
 
     fn key(self: *App, k: c.SDL_KeyboardEvent) void {
@@ -601,13 +579,9 @@ pub const App = struct {
     fn mpvEvents(self: *App) void {
         const ch = self.mp.poll();
         if (ch.shutdown) self.quit = true;
-        if (ch.failed and self.has_file) {
-            self.has_file = false;
-            _ = c.SDL_SetWindowTitle(self.window, "Oculus");
-            self.applyWindow(false);
-        }
-        if (ch.loaded and self.has_file and self.mp.kind == .none) {
-            self.mp.command(&.{"stop"});
+        const unsupported = ch.loaded and self.mp.kind == .none;
+        if (unsupported) self.mp.command(&.{"stop"});
+        if ((ch.failed or unsupported) and self.has_file) {
             self.has_file = false;
             _ = c.SDL_SetWindowTitle(self.window, "Oculus");
             self.applyWindow(false);
@@ -654,7 +628,6 @@ pub const App = struct {
             .video = self.mp.kind == .video,
             .volume = self.mp.volume,
             .looping = self.mp.looping,
-            .path = self.path(),
         });
     }
 
@@ -771,13 +744,11 @@ pub const App = struct {
         if (self.thumb_tex == 0) {
             self.thumb_tex = gl.texture(@intCast(w), @intCast(h), c.GL_RGBA8, c.GL_RGBA, px.ptr);
         } else {
-            gl.f.BindTexture(c.GL_TEXTURE_2D, self.thumb_tex);
-            gl.f.PixelStorei(c.GL_UNPACK_ALIGNMENT, 1);
-            gl.f.TexImage2D(c.GL_TEXTURE_2D, 0, c.GL_RGBA8, @intCast(w), @intCast(h), 0, c.GL_RGBA, c.GL_UNSIGNED_BYTE, px.ptr);
+            c.glBindTexture(c.GL_TEXTURE_2D, self.thumb_tex);
+            c.glPixelStorei(c.GL_UNPACK_ALIGNMENT, 1);
+            c.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_RGBA8, @intCast(w), @intCast(h), 0, c.GL_RGBA, c.GL_UNSIGNED_BYTE, px.ptr);
         }
         self.thumb_bucket = b;
-        self.thumb_w = w;
-        self.thumb_h = h;
     }
 
     fn drawPreview(self: *App, l: *const pill.Layout, a: f32) void {
@@ -811,7 +782,7 @@ pub const App = struct {
         }
     }
 
-    fn draw(self: *App) void {
+    fn draw(self: *App, block: bool) void {
         self.draws += 1;
         var pw: c_int = 0;
         var ph: c_int = 0;
@@ -823,14 +794,14 @@ pub const App = struct {
             self.offscreen.ensure(pw, ph);
             self.r.target = self.offscreen.fbo;
         }
-        gl.f.BindFramebuffer(c.GL_FRAMEBUFFER, self.r.target);
-        gl.f.Viewport(0, 0, pw, ph);
-        gl.f.Disable(c.GL_SCISSOR_TEST);
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.r.target);
+        c.glViewport(0, 0, pw, ph);
+        c.glDisable(c.GL_SCISSOR_TEST);
         const bg = if (self.floating()) gl.Color.black(1) else pill.flat_bg;
-        gl.f.ClearColor(bg.r, bg.g, bg.b, 1);
-        gl.f.Clear(c.GL_COLOR_BUFFER_BIT);
-        if (self.floating()) self.mp.render(self.r.target, pw, ph, !self.live or self.live_block);
-        gl.f.Viewport(0, 0, pw, ph);
+        c.glClearColor(bg.r, bg.g, bg.b, 1);
+        c.glClear(c.GL_COLOR_BUFFER_BIT);
+        if (self.floating()) self.mp.render(self.r.target, pw, ph, block);
+        c.glViewport(0, 0, pw, ph);
         self.r.begin(win[0], win[1], pw, ph);
         if (!self.has_file) {
             dropzone.draw(&self.r, &self.text, win[0], win[1], self.inset(), self.hover != .none or self.mouse_in, self.dropping);
@@ -874,7 +845,7 @@ pub const App = struct {
         }
         if (self.dirty and self.shown) {
             self.dirty = false;
-            self.draw();
+            self.draw(true);
         }
         var wait = timeout;
         if (limit >= 0) wait = if (wait < 0) limit else @min(wait, limit);
@@ -906,9 +877,7 @@ pub const App = struct {
             self.live_w = pw;
             self.live_h = ph;
             self.dirty = false;
-            self.live_block = frame and !resized;
-            self.draw();
-            self.live_block = false;
+            self.draw(frame and !resized);
         }
         return true;
     }
@@ -929,7 +898,7 @@ pub const App = struct {
         var ph: c_int = 0;
         _ = c.SDL_GetWindowSizeInPixels(self.window, &pw, &ph);
         if (eq(u8, k, "shape")) return @tagName(self.shape);
-        if (eq(u8, k, "kind")) return @tagName(self.kind());
+        if (eq(u8, k, "kind")) return @tagName(if (self.has_file) self.mp.kind else .none);
         if (eq(u8, k, "pop")) return @tagName(self.pop);
         if (eq(u8, k, "hover")) return @tagName(self.hover);
         if (eq(u8, k, "drag")) return @tagName(self.drag);

@@ -20,7 +20,6 @@ pub const Changes = packed struct {
     reconfig: bool = false,
     state: bool = false,
     tracks: bool = false,
-    ended: bool = false,
     seeked: bool = false,
     shutdown: bool = false,
     failed: bool = false,
@@ -257,40 +256,42 @@ pub const Player = struct {
         return out[0..n];
     }
 
+    fn track(self: *Player, i: usize, name: []const u8, out: []u8) ?[]u8 {
+        var buf: [64]u8 = undefined;
+        return self.getString(std.mem.printSentinel(&buf, "track-list/{d}/{s}", .{ i, name }, 0) catch return null, out);
+    }
+
+    fn trackYes(self: *Player, i: usize, name: []const u8) bool {
+        var v: [8]u8 = undefined;
+        return std.mem.eql(u8, self.track(i, name, &v) orelse "", "yes");
+    }
+
     fn scanTracks(self: *Player) void {
-        var buf: [128]u8 = undefined;
         var val: [96]u8 = undefined;
-        const count_s = self.getString("track-list/count", &val) orelse return;
-        const count = std.fmt.parseInt(usize, count_s, 10) catch 0;
+        const count = std.fmt.parseInt(usize, self.getString("track-list/count", &val) orelse return, 10) catch 0;
         var video = false;
         var cover = false;
         var audio = false;
         self.sub_count = 0;
         for (0..count) |i| {
-            const ty = self.getString(std.mem.printSentinel(&buf, "track-list/{d}/type", .{i}, 0) catch continue, &val) orelse continue;
+            const ty = self.track(i, "type", &val) orelse continue;
             if (std.mem.eql(u8, ty, "audio")) {
                 audio = true;
             } else if (std.mem.eql(u8, ty, "video")) {
-                const art = self.getString(std.mem.printSentinel(&buf, "track-list/{d}/albumart", .{i}, 0) catch continue, &val) orelse "no";
-                const is_art = std.mem.eql(u8, art, "yes");
-                const img = self.getString(std.mem.printSentinel(&buf, "track-list/{d}/image", .{i}, 0) catch continue, &val) orelse "no";
-                if (is_art or std.mem.eql(u8, img, "yes")) cover = true else video = true;
+                if (self.trackYes(i, "albumart") or self.trackYes(i, "image")) cover = true else video = true;
             } else if (std.mem.eql(u8, ty, "sub") and self.sub_count < self.subs.len) {
-                const id_s = self.getString(std.mem.printSentinel(&buf, "track-list/{d}/id", .{i}, 0) catch continue, &val) orelse continue;
-                var t: Track = .{ .id = std.fmt.parseInt(i64, id_s, 10) catch continue };
+                var t: Track = .{ .id = std.fmt.parseInt(i64, self.track(i, "id", &val) orelse continue, 10) catch continue };
                 var title_val: [96]u8 = undefined;
                 var lang: [32]u8 = undefined;
-                const tt = self.getString(std.mem.printSentinel(&buf, "track-list/{d}/title", .{i}, 0) catch continue, &title_val);
-                const ll = self.getString(std.mem.printSentinel(&buf, "track-list/{d}/lang", .{i}, 0) catch continue, &lang);
+                const tt = self.track(i, "title", &title_val);
+                const ll = self.track(i, "lang", &lang);
                 const label = if (tt != null and ll != null)
-                    std.mem.print(&t.label, "{s} ({s})", .{ tt.?, ll.? }) catch t.label[0..0]
-                else if (tt) |x|
-                    std.mem.print(&t.label, "{s}", .{x}) catch t.label[0..0]
-                else if (ll) |x|
-                    std.mem.print(&t.label, "{s}", .{x}) catch t.label[0..0]
+                    std.mem.print(&t.label, "{s} ({s})", .{ tt.?, ll.? })
+                else if (tt orelse ll) |x|
+                    std.mem.print(&t.label, "{s}", .{x})
                 else
-                    std.mem.print(&t.label, "Track {d}", .{t.id}) catch t.label[0..0];
-                t.len = label.len;
+                    std.mem.print(&t.label, "Track {d}", .{t.id});
+                t.len = if (label) |x| x.len else |_| 0;
                 self.subs[self.sub_count] = t;
                 self.sub_count += 1;
             }
@@ -314,7 +315,6 @@ pub const Player = struct {
                 },
                 c.MPV_EVENT_VIDEO_RECONFIG => ch.reconfig = true,
                 c.MPV_EVENT_END_FILE => {
-                    ch.ended = true;
                     const e: *c.mpv_event_end_file = @ptrCast(@alignCast(ev.*.data));
                     if (e.reason == c.MPV_END_FILE_REASON_ERROR and self.started == self.requested) ch.failed = true;
                 },

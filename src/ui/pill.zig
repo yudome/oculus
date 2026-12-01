@@ -167,10 +167,10 @@ pub fn draw(r: *gl.Renderer, text: *Text, l: *const Layout, v: View) void {
     var buf: [32]u8 = undefined;
     const time_col = Color.white(a * 0.92);
     const base = l.elapsed.cy() + text.capHeight(time_size) / 2;
-    text.drawOpt(r, fmtTime(&buf, v.time, l.long), l.elapsed.x, base, time_size, time_col, true);
+    text.draw(r, fmtTime(&buf, v.time, l.long), l.elapsed.x, base, time_size, time_col, true);
     const total = fmtTime(&buf, v.duration, l.long);
     const tw = text.measure(total, time_size, true);
-    text.drawOpt(r, total, l.total.x + l.total.w - tw, base, time_size, time_col, true);
+    text.draw(r, total, l.total.x + l.total.w - tw, base, time_size, time_col, true);
     const progress = if (v.duration > 0) v.time / v.duration else 0;
     const hot = v.hover == .scrub or v.scrub_active;
     const track_rect: Rect = .{ .x = l.scrub.x, .y = l.scrub.cy() - (if (hot) @as(f32, 2.5) else 1.5) * k, .w = l.scrub.w, .h = (if (hot) @as(f32, 5) else 3) * k };

@@ -99,11 +99,6 @@ pub const Text = struct {
         _ = c.FT_Done_FreeType(self.lib);
     }
 
-    pub fn family(self: *const Text) []const u8 {
-        const name = self.faces[0].face.*.family_name orelse return "";
-        return std.mem.span(name);
-    }
-
     pub fn setScale(self: *Text, scale: f32) void {
         if (scale == self.scale) return;
         self.scale = scale;
@@ -118,9 +113,9 @@ pub const Text = struct {
         const zero = self.gpa.alloc(u8, atlas_size * atlas_size) catch return;
         defer self.gpa.free(zero);
         @memset(zero, 0);
-        gl.f.BindTexture(c.GL_TEXTURE_2D, self.tex);
-        gl.f.PixelStorei(c.GL_UNPACK_ALIGNMENT, 1);
-        gl.f.TexSubImage2D(c.GL_TEXTURE_2D, 0, 0, 0, atlas_size, atlas_size, c.GL_RED, c.GL_UNSIGNED_BYTE, zero.ptr);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.tex);
+        c.glPixelStorei(c.GL_UNPACK_ALIGNMENT, 1);
+        c.glTexSubImage2D(c.GL_TEXTURE_2D, 0, 0, 0, atlas_size, atlas_size, c.GL_RED, c.GL_UNSIGNED_BYTE, zero.ptr);
     }
 
     fn get(self: *Text, cp: u21, size: f32) ?Glyph {
@@ -158,11 +153,11 @@ pub const Text = struct {
             .advance = @as(f32, @floatFromInt(slot.*.advance.x)) / 64.0,
         };
         if (w > 0 and h > 0) {
-            gl.f.BindTexture(c.GL_TEXTURE_2D, self.tex);
-            gl.f.PixelStorei(c.GL_UNPACK_ALIGNMENT, 1);
-            gl.f.PixelStorei(c.GL_UNPACK_ROW_LENGTH, bmp.pitch);
-            gl.f.TexSubImage2D(c.GL_TEXTURE_2D, 0, g.x, g.y, w, h, c.GL_RED, c.GL_UNSIGNED_BYTE, bmp.buffer);
-            gl.f.PixelStorei(c.GL_UNPACK_ROW_LENGTH, 0);
+            c.glBindTexture(c.GL_TEXTURE_2D, self.tex);
+            c.glPixelStorei(c.GL_UNPACK_ALIGNMENT, 1);
+            c.glPixelStorei(c.GL_UNPACK_ROW_LENGTH, bmp.pitch);
+            c.glTexSubImage2D(c.GL_TEXTURE_2D, 0, g.x, g.y, w, h, c.GL_RED, c.GL_UNSIGNED_BYTE, bmp.buffer);
+            c.glPixelStorei(c.GL_UNPACK_ROW_LENGTH, 0);
         }
         self.pen_x += w + 1;
         self.row_h = @max(self.row_h, h);
@@ -178,8 +173,7 @@ pub const Text = struct {
         return w;
     }
 
-    fn advance(self: *Text, cp: u21, g: Glyph, cell: f32) f32 {
-        _ = self;
+    fn advance(cp: u21, g: Glyph, cell: f32) f32 {
         return if (cell > 0 and cp >= '0' and cp <= '9') cell else g.advance;
     }
 
@@ -188,7 +182,7 @@ pub const Text = struct {
         var total: f32 = 0;
         var it = std.unicode.Utf8Iterator{ .bytes = s, .i = 0 };
         while (it.nextCodepoint()) |cp| {
-            if (self.get(cp, size)) |g| total += self.advance(cp, g, cell);
+            if (self.get(cp, size)) |g| total += advance(cp, g, cell);
         }
         return total / self.scale;
     }
@@ -221,32 +215,28 @@ pub const Text = struct {
         }, col);
     }
 
-    pub fn drawOpt(self: *Text, r: *gl.Renderer, s: []const u8, x: f32, baseline: f32, size: f32, col: gl.Color, tabular: bool) void {
+    pub fn draw(self: *Text, r: *gl.Renderer, s: []const u8, x: f32, baseline: f32, size: f32, col: gl.Color, tabular: bool) void {
         const cell = if (tabular) self.digitCell(size) else 0;
         var pen = x * self.scale;
         var it = std.unicode.Utf8Iterator{ .bytes = s, .i = 0 };
         while (it.nextCodepoint()) |cp| {
             const g = self.get(cp, size) orelse continue;
-            const adv = self.advance(cp, g, cell);
+            const adv = advance(cp, g, cell);
             self.quad(r, g, (pen + (adv - g.advance) / 2) / self.scale, baseline, col);
             pen += adv;
         }
     }
 
-    pub fn draw(self: *Text, r: *gl.Renderer, s: []const u8, x: f32, baseline: f32, size: f32, col: gl.Color) void {
-        self.drawOpt(r, s, x, baseline, size, col, false);
-    }
-
     pub fn drawCentered(self: *Text, r: *gl.Renderer, s: []const u8, box: gl.Rect, size: f32, col: gl.Color) void {
         const w = self.width(s, size);
-        self.draw(r, s, box.cx() - w / 2, box.cy() + self.capHeight(size) / 2, size, col);
+        self.draw(r, s, box.cx() - w / 2, box.cy() + self.capHeight(size) / 2, size, col, false);
     }
 
     pub fn drawFit(self: *Text, r: *gl.Renderer, s: []const u8, box: gl.Rect, size: f32, col: gl.Color, center: bool) void {
         const base = box.cy() + self.capHeight(size) / 2;
         const full = self.width(s, size);
         if (full <= box.w) {
-            self.draw(r, s, if (center) box.cx() - full / 2 else box.x, base, size, col);
+            self.draw(r, s, if (center) box.cx() - full / 2 else box.x, base, size, col, false);
             return;
         }
         const dots = "…";
@@ -260,8 +250,8 @@ pub const Text = struct {
             used += g.advance / self.scale;
             end = it.i;
         }
-        self.draw(r, s[0..end], box.x, base, size, col);
-        self.draw(r, dots, box.x + used, base, size, col);
+        self.draw(r, s[0..end], box.x, base, size, col, false);
+        self.draw(r, dots, box.x + used, base, size, col, false);
     }
 
     pub fn icon(self: *Text, r: *gl.Renderer, cp: u21, box: gl.Rect, size: f32, col: gl.Color) void {

@@ -31,5 +31,4 @@ pub const Info = struct {
     video: bool,
     volume: f64,
     looping: bool,
-    path: []const u8,
 };

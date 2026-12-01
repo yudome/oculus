@@ -110,7 +110,7 @@ pub fn update(info: command.Info) void {
 }
 
 pub fn deinit() void {
-    if (center != null) update(.{ .title = "", .duration = 0, .position = 0, .rate = 0, .playing = false, .active = false, .video = false, .volume = 0, .looping = false, .path = "" });
+    if (center != null) update(.{ .title = "", .duration = 0, .position = 0, .rate = 0, .playing = false, .active = false, .video = false, .volume = 0, .looping = false });
 }
 
 pub fn readback(buf: []u8) []const u8 {
