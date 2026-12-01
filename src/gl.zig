@@ -1,128 +1,44 @@
 const std = @import("std");
 const c = @import("c");
 
-fn Proc(comptime name: []const u8) type {
-    const upper = comptime blk: {
-        @setEvalBranchQuota(10000);
-        var buf: [name.len]u8 = undefined;
-        _ = std.ascii.upperString(&buf, name);
-        break :blk buf;
-    };
-    const pfn = "PFNGL" ++ upper ++ "PROC";
-    if (@hasDecl(c, pfn)) return @typeInfo(@field(c, pfn)).optional.child;
-    return *const @TypeOf(@field(c, "gl" ++ name));
-}
-
-pub const Api = struct {
-    Viewport: Proc("Viewport"),
-    Clear: Proc("Clear"),
-    ClearColor: Proc("ClearColor"),
-    Enable: Proc("Enable"),
-    Disable: Proc("Disable"),
-    BlendFunc: Proc("BlendFunc"),
-    GenTextures: Proc("GenTextures"),
-    DeleteTextures: Proc("DeleteTextures"),
-    BindTexture: Proc("BindTexture"),
-    TexImage2D: Proc("TexImage2D"),
-    TexSubImage2D: Proc("TexSubImage2D"),
-    TexParameteri: Proc("TexParameteri"),
-    PixelStorei: Proc("PixelStorei"),
-    DrawArrays: Proc("DrawArrays"),
-    ActiveTexture: Proc("ActiveTexture"),
-    CreateShader: Proc("CreateShader"),
-    ShaderSource: Proc("ShaderSource"),
-    CompileShader: Proc("CompileShader"),
-    GetShaderiv: Proc("GetShaderiv"),
-    GetShaderInfoLog: Proc("GetShaderInfoLog"),
-    CreateProgram: Proc("CreateProgram"),
-    AttachShader: Proc("AttachShader"),
-    LinkProgram: Proc("LinkProgram"),
-    GetProgramiv: Proc("GetProgramiv"),
-    GetProgramInfoLog: Proc("GetProgramInfoLog"),
-    DeleteShader: Proc("DeleteShader"),
-    UseProgram: Proc("UseProgram"),
-    GetUniformLocation: Proc("GetUniformLocation"),
-    Uniform1i: Proc("Uniform1i"),
-    Uniform2f: Proc("Uniform2f"),
-    GenVertexArrays: Proc("GenVertexArrays"),
-    BindVertexArray: Proc("BindVertexArray"),
-    GenBuffers: Proc("GenBuffers"),
-    BindBuffer: Proc("BindBuffer"),
-    BufferData: Proc("BufferData"),
-    EnableVertexAttribArray: Proc("EnableVertexAttribArray"),
-    VertexAttribPointer: Proc("VertexAttribPointer"),
-    GenFramebuffers: Proc("GenFramebuffers"),
-    DeleteFramebuffers: Proc("DeleteFramebuffers"),
-    BindFramebuffer: Proc("BindFramebuffer"),
-    FramebufferTexture2D: Proc("FramebufferTexture2D"),
-    BlitFramebuffer: Proc("BlitFramebuffer"),
-    ReadPixels: Proc("ReadPixels"),
-};
-
-pub var f: Api = undefined;
-
-pub fn load() !void {
-    inline for (@typeInfo(Api).@"struct".field_names) |name| {
-        const ptr = c.SDL_GL_GetProcAddress("gl" ++ name) orelse {
-            std.log.err("missing gl{s}", .{name});
-            return error.GlMissing;
-        };
-        @field(f, name) = @ptrCast(ptr);
-    }
-}
-
 pub fn procAddress(_: ?*anyopaque, name: [*c]const u8) callconv(.c) ?*anyopaque {
     return @ptrCast(@constCast(c.SDL_GL_GetProcAddress(name)));
 }
 
-fn compile(kind: c.GLenum, src: [*:0]const u8) !c.GLuint {
-    const s = f.CreateShader(kind);
+fn compile(p: c.GLuint, kind: c.GLenum, src: [*:0]const u8) void {
+    const s = c.glCreateShader(kind);
     const list = [_][*c]const u8{src};
-    f.ShaderSource(s, 1, &list, null);
-    f.CompileShader(s);
-    var ok: c.GLint = 0;
-    f.GetShaderiv(s, c.GL_COMPILE_STATUS, &ok);
-    if (ok == 0) {
-        var log: [2048]u8 = undefined;
-        var len: c.GLsizei = 0;
-        f.GetShaderInfoLog(s, log.len, &len, &log);
-        std.log.err("shader: {s}", .{log[0..@intCast(len)]});
-        return error.Shader;
-    }
-    return s;
+    c.glShaderSource(s, 1, &list, null);
+    c.glCompileShader(s);
+    c.glAttachShader(p, s);
+    c.glDeleteShader(s);
 }
 
 pub fn program(vs: [*:0]const u8, fs: [*:0]const u8) !c.GLuint {
-    const v = try compile(c.GL_VERTEX_SHADER, vs);
-    const fr = try compile(c.GL_FRAGMENT_SHADER, fs);
-    const p = f.CreateProgram();
-    f.AttachShader(p, v);
-    f.AttachShader(p, fr);
-    f.LinkProgram(p);
-    f.DeleteShader(v);
-    f.DeleteShader(fr);
+    const p = c.glCreateProgram();
+    compile(p, c.GL_VERTEX_SHADER, vs);
+    compile(p, c.GL_FRAGMENT_SHADER, fs);
+    c.glLinkProgram(p);
     var ok: c.GLint = 0;
-    f.GetProgramiv(p, c.GL_LINK_STATUS, &ok);
-    if (ok == 0) {
-        var log: [2048]u8 = undefined;
-        var len: c.GLsizei = 0;
-        f.GetProgramInfoLog(p, log.len, &len, &log);
-        std.log.err("link: {s}", .{log[0..@intCast(len)]});
-        return error.Shader;
-    }
-    return p;
+    c.glGetProgramiv(p, c.GL_LINK_STATUS, &ok);
+    if (ok != 0) return p;
+    var log: [2048]u8 = undefined;
+    var len: c.GLsizei = 0;
+    c.glGetProgramInfoLog(p, log.len, &len, &log);
+    std.log.err("shader: {s}", .{log[0..@intCast(len)]});
+    return error.Shader;
 }
 
 pub fn texture(w: i32, h: i32, internal: c.GLenum, format: c.GLenum, data: ?*const anyopaque) c.GLuint {
     var t: c.GLuint = 0;
-    f.GenTextures(1, &t);
-    f.BindTexture(c.GL_TEXTURE_2D, t);
-    f.TexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MIN_FILTER, c.GL_LINEAR);
-    f.TexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MAG_FILTER, c.GL_LINEAR);
-    f.TexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_WRAP_S, c.GL_CLAMP_TO_EDGE);
-    f.TexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_WRAP_T, c.GL_CLAMP_TO_EDGE);
-    f.PixelStorei(c.GL_UNPACK_ALIGNMENT, 1);
-    f.TexImage2D(c.GL_TEXTURE_2D, 0, @intCast(internal), w, h, 0, format, c.GL_UNSIGNED_BYTE, data);
+    c.glGenTextures(1, &t);
+    c.glBindTexture(c.GL_TEXTURE_2D, t);
+    c.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MIN_FILTER, c.GL_LINEAR);
+    c.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MAG_FILTER, c.GL_LINEAR);
+    c.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_WRAP_S, c.GL_CLAMP_TO_EDGE);
+    c.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_WRAP_T, c.GL_CLAMP_TO_EDGE);
+    c.glPixelStorei(c.GL_UNPACK_ALIGNMENT, 1);
+    c.glTexImage2D(c.GL_TEXTURE_2D, 0, @intCast(internal), w, h, 0, format, c.GL_UNSIGNED_BYTE, data);
     return t;
 }
 
@@ -174,22 +90,7 @@ pub const Rect = struct {
     }
 };
 
-const Vertex = extern struct {
-    x: f32,
-    y: f32,
-    u: f32,
-    v: f32,
-    r: f32,
-    g: f32,
-    b: f32,
-    a: f32,
-    lx: f32,
-    ly: f32,
-    hw: f32,
-    hh: f32,
-    radius: f32,
-    mode: f32,
-};
+const Vertex = [14]f32;
 
 const ui_vs =
     \\#version 330 core
@@ -291,31 +192,29 @@ pub const Target = struct {
         const w = std.mem.alignForward(i32, @max(need_w, self.w), 256);
         const h = std.mem.alignForward(i32, @max(need_h, self.h), 256);
         if (self.fbo != 0) {
-            f.DeleteFramebuffers(1, &self.fbo);
-            f.DeleteTextures(1, &self.tex);
+            c.glDeleteFramebuffers(1, &self.fbo);
+            c.glDeleteTextures(1, &self.tex);
         }
         self.w = w;
         self.h = h;
         self.tex = texture(w, h, c.GL_RGBA8, c.GL_RGBA, null);
-        f.GenFramebuffers(1, &self.fbo);
-        f.BindFramebuffer(c.GL_FRAMEBUFFER, self.fbo);
-        f.FramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, self.tex, 0);
+        c.glGenFramebuffers(1, &self.fbo);
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.fbo);
+        c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, self.tex, 0);
     }
 };
+
+fn uni(p: c.GLuint, name: [*:0]const u8) c.GLint {
+    return c.glGetUniformLocation(p, name);
+}
 
 pub const Renderer = struct {
     ui: c.GLuint,
     blur: c.GLuint,
-    vao: c.GLuint,
-    vbo: c.GLuint,
-    u_view: c.GLint,
-    u_fb: c.GLint,
-    u_dir: c.GLint,
-    u_scale: c.GLint,
-    u_texel: c.GLint,
-    u_blur_uv: c.GLint,
+    vao: c.GLuint = 0,
+    vbo: c.GLuint = 0,
     blur_uv: [2]f32 = .{ 1, 1 },
-    white: c.GLuint,
+    white: c.GLuint = 0,
     verts: [4096]Vertex = undefined,
     count: usize = 0,
     tex: c.GLuint = 0,
@@ -329,39 +228,20 @@ pub const Renderer = struct {
     pong: Target = .{},
 
     pub fn init() !Renderer {
-        var r: Renderer = .{
-            .ui = try program(ui_vs, ui_fs),
-            .blur = try program(blur_vs, blur_fs),
-            .vao = 0,
-            .vbo = 0,
-            .u_view = 0,
-            .u_fb = 0,
-            .u_dir = 0,
-            .u_scale = 0,
-            .u_texel = 0,
-            .u_blur_uv = 0,
-            .white = 0,
-        };
-        r.u_view = f.GetUniformLocation(r.ui, "view");
-        r.u_fb = f.GetUniformLocation(r.ui, "fb");
-        r.u_dir = f.GetUniformLocation(r.blur, "dir");
-        r.u_scale = f.GetUniformLocation(r.blur, "scale");
-        r.u_texel = f.GetUniformLocation(r.blur, "texel");
-        r.u_blur_uv = f.GetUniformLocation(r.ui, "blur_uv");
-        f.UseProgram(r.ui);
-        f.Uniform1i(f.GetUniformLocation(r.ui, "tex"), 0);
-        f.Uniform1i(f.GetUniformLocation(r.ui, "blur"), 1);
-        f.UseProgram(r.blur);
-        f.Uniform1i(f.GetUniformLocation(r.blur, "src"), 0);
-        f.GenVertexArrays(1, &r.vao);
-        f.BindVertexArray(r.vao);
-        f.GenBuffers(1, &r.vbo);
-        f.BindBuffer(c.GL_ARRAY_BUFFER, r.vbo);
-        const stride = @sizeOf(Vertex);
+        var r: Renderer = .{ .ui = try program(ui_vs, ui_fs), .blur = try program(blur_vs, blur_fs) };
+        c.glUseProgram(r.ui);
+        c.glUniform1i(uni(r.ui, "tex"), 0);
+        c.glUniform1i(uni(r.ui, "blur"), 1);
+        c.glUseProgram(r.blur);
+        c.glUniform1i(uni(r.blur, "src"), 0);
+        c.glGenVertexArrays(1, &r.vao);
+        c.glBindVertexArray(r.vao);
+        c.glGenBuffers(1, &r.vbo);
+        c.glBindBuffer(c.GL_ARRAY_BUFFER, r.vbo);
         const layout = [_][2]u32{ .{ 2, 0 }, .{ 2, 2 }, .{ 4, 4 }, .{ 4, 8 }, .{ 2, 12 } };
         for (layout, 0..) |l, i| {
-            f.EnableVertexAttribArray(@intCast(i));
-            f.VertexAttribPointer(@intCast(i), @intCast(l[0]), c.GL_FLOAT, c.GL_FALSE, stride, @ptrFromInt(l[1] * 4));
+            c.glEnableVertexAttribArray(@intCast(i));
+            c.glVertexAttribPointer(@intCast(i), @intCast(l[0]), c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), @ptrFromInt(l[1] * 4));
         }
         const px = [_]u8{ 255, 255, 255, 255 };
         r.white = texture(1, 1, c.GL_RGBA8, c.GL_RGBA, &px);
@@ -385,34 +265,35 @@ pub const Renderer = struct {
         self.half.ensure(hw, hh);
         self.quarter.ensure(qw, qh);
         self.pong.ensure(qw, qh);
-        f.BindFramebuffer(c.GL_READ_FRAMEBUFFER, self.target);
-        f.BindFramebuffer(c.GL_DRAW_FRAMEBUFFER, self.half.fbo);
-        f.BlitFramebuffer(0, 0, self.fb_w, self.fb_h, 0, 0, hw, hh, c.GL_COLOR_BUFFER_BIT, c.GL_LINEAR);
-        f.BindFramebuffer(c.GL_READ_FRAMEBUFFER, self.half.fbo);
-        f.BindFramebuffer(c.GL_DRAW_FRAMEBUFFER, self.quarter.fbo);
-        f.BlitFramebuffer(0, 0, hw, hh, 0, 0, qw, qh, c.GL_COLOR_BUFFER_BIT, c.GL_LINEAR);
-        f.Disable(c.GL_BLEND);
-        f.UseProgram(self.blur);
-        f.BindVertexArray(self.vao);
-        f.ActiveTexture(c.GL_TEXTURE0);
-        f.Viewport(0, 0, qw, qh);
+        c.glBindFramebuffer(c.GL_READ_FRAMEBUFFER, self.target);
+        c.glBindFramebuffer(c.GL_DRAW_FRAMEBUFFER, self.half.fbo);
+        c.glBlitFramebuffer(0, 0, self.fb_w, self.fb_h, 0, 0, hw, hh, c.GL_COLOR_BUFFER_BIT, c.GL_LINEAR);
+        c.glBindFramebuffer(c.GL_READ_FRAMEBUFFER, self.half.fbo);
+        c.glBindFramebuffer(c.GL_DRAW_FRAMEBUFFER, self.quarter.fbo);
+        c.glBlitFramebuffer(0, 0, hw, hh, 0, 0, qw, qh, c.GL_COLOR_BUFFER_BIT, c.GL_LINEAR);
+        c.glDisable(c.GL_BLEND);
+        c.glUseProgram(self.blur);
+        c.glBindVertexArray(self.vao);
+        c.glActiveTexture(c.GL_TEXTURE0);
+        c.glViewport(0, 0, qw, qh);
         const dx = 1.0 / @as(f32, @floatFromInt(self.quarter.w));
         const dy = 1.0 / @as(f32, @floatFromInt(self.quarter.h));
         self.blur_uv = .{ @as(f32, @floatFromInt(qw)) * dx, @as(f32, @floatFromInt(qh)) * dy };
-        f.Uniform2f(self.u_scale, self.blur_uv[0], self.blur_uv[1]);
-        f.Uniform2f(self.u_texel, dx, dy);
+        c.glUniform2f(uni(self.blur, "scale"), self.blur_uv[0], self.blur_uv[1]);
+        c.glUniform2f(uni(self.blur, "texel"), dx, dy);
+        const dir = uni(self.blur, "dir");
         for (0..3) |_| {
-            f.BindFramebuffer(c.GL_FRAMEBUFFER, self.pong.fbo);
-            f.BindTexture(c.GL_TEXTURE_2D, self.quarter.tex);
-            f.Uniform2f(self.u_dir, dx, 0);
-            f.DrawArrays(c.GL_TRIANGLES, 0, 3);
-            f.BindFramebuffer(c.GL_FRAMEBUFFER, self.quarter.fbo);
-            f.BindTexture(c.GL_TEXTURE_2D, self.pong.tex);
-            f.Uniform2f(self.u_dir, 0, dy);
-            f.DrawArrays(c.GL_TRIANGLES, 0, 3);
+            c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.pong.fbo);
+            c.glBindTexture(c.GL_TEXTURE_2D, self.quarter.tex);
+            c.glUniform2f(dir, dx, 0);
+            c.glDrawArrays(c.GL_TRIANGLES, 0, 3);
+            c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.quarter.fbo);
+            c.glBindTexture(c.GL_TEXTURE_2D, self.pong.tex);
+            c.glUniform2f(dir, 0, dy);
+            c.glDrawArrays(c.GL_TRIANGLES, 0, 3);
         }
-        f.BindFramebuffer(c.GL_FRAMEBUFFER, self.target);
-        f.Viewport(0, 0, self.fb_w, self.fb_h);
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.target);
+        c.glViewport(0, 0, self.fb_w, self.fb_h);
     }
 
     fn use(self: *Renderer, tex: c.GLuint) void {
@@ -425,20 +306,20 @@ pub const Renderer = struct {
 
     pub fn flush(self: *Renderer) void {
         if (self.count == 0) return;
-        f.Enable(c.GL_BLEND);
-        f.BlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
-        f.UseProgram(self.ui);
-        f.Uniform2f(self.u_view, self.view_w, self.view_h);
-        f.Uniform2f(self.u_fb, @floatFromInt(self.fb_w), @floatFromInt(self.fb_h));
-        f.Uniform2f(self.u_blur_uv, self.blur_uv[0], self.blur_uv[1]);
-        f.ActiveTexture(c.GL_TEXTURE1);
-        f.BindTexture(c.GL_TEXTURE_2D, if (self.quarter.tex != 0) self.quarter.tex else self.white);
-        f.ActiveTexture(c.GL_TEXTURE0);
-        f.BindTexture(c.GL_TEXTURE_2D, self.tex);
-        f.BindVertexArray(self.vao);
-        f.BindBuffer(c.GL_ARRAY_BUFFER, self.vbo);
-        f.BufferData(c.GL_ARRAY_BUFFER, @intCast(self.count * @sizeOf(Vertex)), &self.verts, c.GL_STREAM_DRAW);
-        f.DrawArrays(c.GL_TRIANGLES, 0, @intCast(self.count));
+        c.glEnable(c.GL_BLEND);
+        c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
+        c.glUseProgram(self.ui);
+        c.glUniform2f(uni(self.ui, "view"), self.view_w, self.view_h);
+        c.glUniform2f(uni(self.ui, "fb"), @floatFromInt(self.fb_w), @floatFromInt(self.fb_h));
+        c.glUniform2f(uni(self.ui, "blur_uv"), self.blur_uv[0], self.blur_uv[1]);
+        c.glActiveTexture(c.GL_TEXTURE1);
+        c.glBindTexture(c.GL_TEXTURE_2D, if (self.quarter.tex != 0) self.quarter.tex else self.white);
+        c.glActiveTexture(c.GL_TEXTURE0);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.tex);
+        c.glBindVertexArray(self.vao);
+        c.glBindBuffer(c.GL_ARRAY_BUFFER, self.vbo);
+        c.glBufferData(c.GL_ARRAY_BUFFER, @intCast(self.count * @sizeOf(Vertex)), &self.verts, c.GL_STREAM_DRAW);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, @intCast(self.count));
         self.count = 0;
     }
 
@@ -448,22 +329,7 @@ pub const Renderer = struct {
         const hh = r.h / 2;
         const corners = [_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 0 }, .{ 1, 1 }, .{ 0, 1 } };
         for (corners) |k| {
-            self.verts[self.count] = .{
-                .x = r.x + k[0] * r.w,
-                .y = r.y + k[1] * r.h,
-                .u = uv[0] + k[0] * (uv[2] - uv[0]),
-                .v = uv[1] + k[1] * (uv[3] - uv[1]),
-                .r = col.r,
-                .g = col.g,
-                .b = col.b,
-                .a = col.a,
-                .lx = (k[0] - 0.5) * r.w,
-                .ly = (k[1] - 0.5) * r.h,
-                .hw = hw,
-                .hh = hh,
-                .radius = @min(radius, @min(hw, hh)),
-                .mode = @floatFromInt(@backingInt(mode)),
-            };
+            self.verts[self.count] = .{ r.x + k[0] * r.w, r.y + k[1] * r.h, uv[0] + k[0] * (uv[2] - uv[0]), uv[1] + k[1] * (uv[3] - uv[1]), col.r, col.g, col.b, col.a, (k[0] - 0.5) * r.w, (k[1] - 0.5) * r.h, hw, hh, @min(radius, @min(hw, hh)), @floatFromInt(@backingInt(mode)) };
             self.count += 1;
         }
     }

@@ -45,6 +45,7 @@ local function pkg_flags()
 	if os.host() == "linux" then
 		table.insert(mods, { "libsystemd", "systemd" })
 		table.insert(mods, { "fontconfig", "fontconfig" })
+		table.insert(mods, { "opengl", "OpenGL" })
 	end
 	local envs = { PKG_CONFIG_PATH = prefix_pkgconfig() }
 	local function var(mod, name)
