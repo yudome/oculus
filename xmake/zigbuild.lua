@@ -7,9 +7,10 @@ local function dirs()
 	return root, build, path.join(build, "zig-cache"), path.join(build, "gen")
 end
 
-function binary()
+function binary(release)
 	local _, build = dirs()
-	return path.join(build, "bin", "oculus")
+	if release == nil then release = config.get("release") end
+	return path.join(build, release and "release" or "bin", "oculus")
 end
 
 function check_zig()
@@ -81,13 +82,12 @@ local function translate(incs)
 	return out
 end
 
-local function argv(cmd, emit)
+local function argv(cmd, emit, release)
 	local root, _, cache = dirs()
 	local libs, incs = pkg_flags()
 	local c = translate(incs)
-	local debug = config.get("debug")
-	local list = { cmd, debug and "-ODebug" or "-OReleaseSafe", "--cache-dir", cache, "-lc" }
-	if cmd == "build-exe" and not debug then table.insert(list, "-fstrip") end
+	local list = { cmd, release and "-OReleaseSafe" or "-ODebug", "--cache-dir", cache, "-lc" }
+	if release then table.insert(list, "-fstrip") else table.insert(list, "-fllvm") end
 	table.join2(list, libs)
 	if emit then table.insert(list, "-femit-bin=" .. emit) end
 	table.join2(list, {
@@ -98,16 +98,37 @@ local function argv(cmd, emit)
 	return list
 end
 
-function exe()
+local function inputs(list)
+	local root = os.projectdir()
+	local parts = { table.concat(list, " ") }
+	local files = table.join(os.files(path.join(root, "src", "**")), os.files(path.join(root, "assets", "**")))
+	table.sort(files)
+	for _, file in ipairs(files) do
+		table.insert(parts, file .. " " .. hash.sha256(file))
+	end
+	return table.concat(parts, "\n")
+end
+
+function exe(release)
 	check_zig()
-	local out = binary()
+	if release == nil then release = config.get("release") end
+	local out = binary(release)
+	local stamp = out .. ".inputs"
+	local list = argv("build-exe", out, release)
+	local key = inputs(list)
+	if os.isfile(out) and os.isfile(stamp) and io.readfile(stamp) == key then
+		print("oculus is up to date")
+		return
+	end
 	os.mkdir(path.directory(out))
-	os.execv("zig", argv("build-exe", out), { curdir = os.projectdir() })
+	os.tryrm(stamp)
+	os.execv("zig", list, { curdir = os.projectdir() })
+	io.writefile(stamp, key)
 end
 
 function test()
 	check_zig()
-	os.execv("zig", argv("test"), { curdir = os.projectdir() })
+	os.execv("zig", argv("test", nil, false), { curdir = os.projectdir() })
 end
 
 local function ffmpeg(args)

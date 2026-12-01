@@ -44,7 +44,7 @@ Not lazy about: understanding the problem (read it fully and trace the real flow
 
 # Repo
 
-`PLANS.md` is the source of truth for the shape and order of work. `xmake` builds, `xmake test` runs the zig tests, `xmake run oculus <file>` runs, `xmake setup` lists and installs system packages, `xmake install` installs.
+`xmake` builds a Debug binary into `build/bin` (about 2s, and a no-op when no file under `src/` or `assets/` changed by content), `xmake f --release=y` makes plain `xmake` build ReleaseSafe into `build/release`, `xmake install` always uses the ReleaseSafe build, `xmake test` runs the zig tests, `xmake run oculus <file>` runs, `xmake setup` lists and installs system packages, `xmake install` installs.
 
 Zig code targets 0.17; follow `.agents/skills/zig/SKILL.md`. C headers are translated once into `build/gen/c.zig` from `src/c.h` and imported as `@import("c")`.
 
