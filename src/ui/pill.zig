@@ -5,14 +5,15 @@ const Text = @import("text.zig").Text;
 const Rect = gl.Rect;
 const Color = gl.Color;
 
-pub const height: f32 = 66;
+pub const k: f32 = 1.3;
+pub const height: f32 = 66 * k;
 pub const margin: f32 = 10;
 pub const lift: f32 = 28;
-pub const radius: f32 = 16;
-pub const window_width: f32 = 400;
-pub const window_height: f32 = 92;
-pub const time_size: f32 = 12;
-pub const title_size: f32 = 13;
+pub const radius: f32 = 16 * k;
+pub const window_width: f32 = 400 * k;
+pub const window_height: f32 = 102 * k;
+pub const time_size: f32 = 12 * k;
+pub const title_size: f32 = 13 * k;
 
 pub const tint = Color.rgba(0.08, 0.08, 0.09, 1);
 pub const tint_strength: f32 = 0.5;
@@ -77,32 +78,32 @@ fn square(cx: f32, cy: f32, size: f32) Rect {
 pub fn layout(text: *Text, win_w: f32, win_h: f32, floating: bool, top_inset: f32, has_subs: bool, duration: f64, title: bool) Layout {
     const long = duration >= 3600;
     const body: Rect = if (floating) blk: {
-        const w = std.math.clamp(win_w - 2 * margin, @min(300, win_w - 8), 460);
+        const w = std.math.clamp(win_w - 2 * margin, @min(300 * k, win_w - 8), 460 * k);
         break :blk .{ .x = (win_w - w) / 2, .y = win_h - height - lift, .w = w, .h = height };
     } else .{ .x = 0, .y = top_inset, .w = win_w, .h = win_h - top_inset };
-    const pad: f32 = 12;
-    const row1 = body.y + 22;
-    const row2 = body.y + body.h - 18;
-    const vol_icon = square(body.x + pad + 11, row1, 24);
-    const vol_w: f32 = if (body.w > 360) 60 else 44;
-    const volume_bar: Rect = .{ .x = vol_icon.x + vol_icon.w + 2, .y = row1 - 7, .w = vol_w, .h = 14 };
-    const more = square(body.x + body.w - pad - 11, row1, 24);
-    const subs: ?Rect = if (has_subs) square(more.x - 16, row1, 24) else null;
+    const pad: f32 = 12 * k;
+    const row1 = body.y + 22 * k;
+    const row2 = body.y + body.h - 18 * k;
+    const vol_icon = square(body.x + pad + 11 * k, row1, 24 * k);
+    const vol_w: f32 = (if (body.w > 360 * k) @as(f32, 60) else 44) * k;
+    const volume_bar: Rect = .{ .x = vol_icon.x + vol_icon.w + 2 * k, .y = row1 - 7 * k, .w = vol_w, .h = 14 * k };
+    const more = square(body.x + body.w - pad - 11 * k, row1, 24 * k);
+    const subs: ?Rect = if (has_subs) square(more.x - 16 * k, row1, 24 * k) else null;
     const sample = if (long) "0:00:00" else "00:00";
     const tw = text.measure(sample, time_size, true) + 2;
-    const elapsed: Rect = .{ .x = body.x + pad + 2, .y = row2 - 7, .w = tw, .h = 14 };
-    const total: Rect = .{ .x = body.x + body.w - pad - 2 - tw, .y = row2 - 7, .w = tw, .h = 14 };
-    const scrub_x = elapsed.x + elapsed.w + 8;
-    const scrub: Rect = .{ .x = scrub_x, .y = row2 - 2, .w = @max(10, total.x - 8 - scrub_x), .h = 4 };
-    const title_rect: ?Rect = if (title) .{ .x = body.x + pad + 4, .y = (row1 + row2) / 2 - 8, .w = body.w - 2 * pad - 8, .h = 16 } else null;
+    const elapsed: Rect = .{ .x = body.x + pad + 2 * k, .y = row2 - 7 * k, .w = tw, .h = 14 * k };
+    const total: Rect = .{ .x = body.x + body.w - pad - 2 * k - tw, .y = row2 - 7 * k, .w = tw, .h = 14 * k };
+    const scrub_x = elapsed.x + elapsed.w + 8 * k;
+    const scrub: Rect = .{ .x = scrub_x, .y = row2 - 2 * k, .w = @max(10, total.x - 8 * k - scrub_x), .h = 4 * k };
+    const title_rect: ?Rect = if (title) .{ .x = body.x + pad + 4 * k, .y = (row1 + row2) / 2 - 8 * k, .w = body.w - 2 * pad - 8 * k, .h = 16 * k } else null;
     return .{
         .body = body,
         .floating = floating,
         .volume_icon = vol_icon,
         .volume_bar = volume_bar,
-        .rewind = square(body.cx() - 38, row1, 30),
-        .play = square(body.cx(), row1, 34),
-        .forward = square(body.cx() + 38, row1, 30),
+        .rewind = square(body.cx() - 38 * k, row1, 30 * k),
+        .play = square(body.cx(), row1, 34 * k),
+        .forward = square(body.cx() + 38 * k, row1, 30 * k),
         .subs = subs,
         .more = more,
         .elapsed = elapsed,
@@ -151,18 +152,18 @@ pub fn draw(r: *gl.Renderer, text: *Text, l: *const Layout, v: View) void {
     if (l.floating) {
         r.frost(l.body, tint.fade(a), tint_strength, radius);
     }
-    button(r, text, l.volume_icon, glyph.volume(v.volume, v.muted), 16, v, .volume_icon);
-    const vol_track: Rect = .{ .x = l.volume_bar.x, .y = l.volume_bar.cy() - 2, .w = l.volume_bar.w, .h = 4 };
-    bar(r, vol_track, if (v.muted) 0 else v.volume / 100, a, if (v.hover == .volume_bar or v.pressed == .volume_bar) 5 else 4);
-    button(r, text, l.rewind, glyph.rewind, 20, v, .rewind);
-    button(r, text, l.play, if (v.paused) glyph.play else glyph.pause, 24, v, .play);
-    button(r, text, l.forward, glyph.fast_forward, 20, v, .forward);
-    if (l.subs) |s| button(r, text, s, glyph.subtitles, 16, v, .subs);
+    button(r, text, l.volume_icon, glyph.volume(v.volume, v.muted), 16 * k, v, .volume_icon);
+    const vol_track: Rect = .{ .x = l.volume_bar.x, .y = l.volume_bar.cy() - 2 * k, .w = l.volume_bar.w, .h = 4 * k };
+    bar(r, vol_track, if (v.muted) 0 else v.volume / 100, a, if (v.hover == .volume_bar or v.pressed == .volume_bar) 5 * k else 4 * k);
+    button(r, text, l.rewind, glyph.rewind, 20 * k, v, .rewind);
+    button(r, text, l.play, if (v.paused) glyph.play else glyph.pause, 24 * k, v, .play);
+    button(r, text, l.forward, glyph.fast_forward, 20 * k, v, .forward);
+    if (l.subs) |s| button(r, text, s, glyph.subtitles, 16 * k, v, .subs);
     if (l.subs != null and v.subs_on) {
         const s = l.subs.?;
-        r.rect(.{ .x = s.cx() - 5, .y = s.y + s.h - 3, .w = 10, .h = 2 }, Color.white(a * 0.9), 1);
+        r.rect(.{ .x = s.cx() - 5 * k, .y = s.y + s.h - 3 * k, .w = 10 * k, .h = 2 * k }, Color.white(a * 0.9), k);
     }
-    button(r, text, l.more, glyph.more, 16, v, .more);
+    button(r, text, l.more, glyph.more, 16 * k, v, .more);
     var buf: [32]u8 = undefined;
     const time_col = Color.white(a * 0.92);
     const base = l.elapsed.cy() + text.capHeight(time_size) / 2;
@@ -172,8 +173,8 @@ pub fn draw(r: *gl.Renderer, text: *Text, l: *const Layout, v: View) void {
     text.drawOpt(r, total, l.total.x + l.total.w - tw, base, time_size, time_col, true);
     const progress = if (v.duration > 0) v.time / v.duration else 0;
     const hot = v.hover == .scrub or v.scrub_active;
-    const track_rect: Rect = .{ .x = l.scrub.x, .y = l.scrub.cy() - (if (hot) @as(f32, 2.5) else 1.5), .w = l.scrub.w, .h = if (hot) 5 else 3 };
-    bar(r, track_rect, progress, a, if (hot) 6 else 4);
+    const track_rect: Rect = .{ .x = l.scrub.x, .y = l.scrub.cy() - (if (hot) @as(f32, 2.5) else 1.5) * k, .w = l.scrub.w, .h = (if (hot) @as(f32, 5) else 3) * k };
+    bar(r, track_rect, progress, a, (if (hot) @as(f32, 6) else 4) * k);
     if (l.title) |t| text.drawFit(r, v.title, t, title_size, Color.white(v.title_alpha * 0.9), true);
 }
 
