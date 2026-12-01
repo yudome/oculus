@@ -75,3 +75,49 @@ pub fn reveal(path: [*:0]const u8) void {
     const ws = objc.send(Id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
     objc.send(void, ws, "activateFileViewerSelectingURLs:", .{list});
 }
+
+extern fn CFAbsoluteTimeGetCurrent() f64;
+extern fn CFRunLoopGetMain() ?*anyopaque;
+extern fn CFRunLoopTimerCreate(allocator: ?*anyopaque, fire: f64, interval: f64, flags: u64, order: i64, callout: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) void, context: ?*const TimerContext) ?*anyopaque;
+extern fn CFRunLoopAddTimer(loop: ?*anyopaque, timer: ?*anyopaque, mode: ?*anyopaque) void;
+extern fn CFRunLoopTimerInvalidate(timer: ?*anyopaque) void;
+extern fn CFRelease(ref: ?*anyopaque) void;
+extern var kCFRunLoopCommonModes: ?*anyopaque;
+
+const TimerContext = extern struct {
+    version: i64 = 0,
+    info: ?*anyopaque,
+    retain: ?*anyopaque = null,
+    release: ?*anyopaque = null,
+    copy_description: ?*anyopaque = null,
+};
+
+pub const LiveTick = *const fn (?*anyopaque) bool;
+
+var live_timer: ?*anyopaque = null;
+var live_tick: ?LiveTick = null;
+
+fn fire(_: ?*anyopaque, info: ?*anyopaque) callconv(.c) void {
+    const tick = live_tick orelse return;
+    if (!tick(info)) stopLive();
+}
+
+pub fn startLive(tick: LiveTick, info: ?*anyopaque) void {
+    if (live_timer != null) return;
+    live_tick = tick;
+    const ctx: TimerContext = .{ .info = info };
+    live_timer = CFRunLoopTimerCreate(null, CFAbsoluteTimeGetCurrent(), 1.0 / 60.0, 0, 0, fire, &ctx);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), live_timer, kCFRunLoopCommonModes);
+}
+
+pub fn stopLive() void {
+    const t = live_timer orelse return;
+    CFRunLoopTimerInvalidate(t);
+    CFRelease(t);
+    live_timer = null;
+}
+
+pub fn inLiveResize(window: *c.SDL_Window) bool {
+    const win = nsWindow(window) orelse return false;
+    return objc.send(bool, win, "inLiveResize", .{});
+}

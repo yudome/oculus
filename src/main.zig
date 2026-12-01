@@ -112,6 +112,10 @@ pub const App = struct {
     driving: bool = false,
     titlebar: f32 = top_inset,
     live: bool = false,
+    live_block: bool = false,
+    live_w: c_int = 0,
+    live_at: u64 = 0,
+    live_h: c_int = 0,
     draws: u64 = 0,
     events: u64 = 0,
     mark_draws: u64 = 0,
@@ -825,7 +829,7 @@ pub const App = struct {
         const bg = if (self.floating()) gl.Color.black(1) else pill.flat_bg;
         gl.f.ClearColor(bg.r, bg.g, bg.b, 1);
         gl.f.Clear(c.GL_COLOR_BUFFER_BIT);
-        if (self.floating()) self.mp.render(self.r.target, pw, ph, !self.live);
+        if (self.floating()) self.mp.render(self.r.target, pw, ph, !self.live or self.live_block);
         gl.f.Viewport(0, 0, pw, ph);
         self.r.begin(win[0], win[1], pw, ph);
         if (!self.has_file) {
@@ -881,16 +885,32 @@ pub const App = struct {
         }
     }
 
-    fn liveFrame(self: *App) void {
+    fn liveTick(data: ?*anyopaque) bool {
+        const self: *App = @ptrCast(@alignCast(data));
+        if (!macwin.inLiveResize(self.window)) return false;
         if (!self.live) {
             self.live = true;
             _ = c.SDL_GL_SetSwapInterval(0);
         }
         self.mpvEvents();
-        if (self.mp.frameReady()) self.dirty = true;
+        const frame = self.mp.frameReady();
+        var pw: c_int = 0;
+        var ph: c_int = 0;
+        _ = c.SDL_GetWindowSizeInPixels(self.window, &pw, &ph);
+        const resized = pw != self.live_w or ph != self.live_h;
         _ = self.tick();
-        self.dirty = false;
-        self.draw();
+        const t = now();
+        const idle_video = self.mp.paused or self.mp.eof or !self.floating();
+        if (frame or ((resized or self.dirty) and idle_video and t -| self.live_at >= 33)) {
+            self.live_at = t;
+            self.live_w = pw;
+            self.live_h = ph;
+            self.dirty = false;
+            self.live_block = frame and !resized;
+            self.draw();
+            self.live_block = false;
+        }
+        return true;
     }
 
     fn run(self: *App) void {
@@ -971,8 +991,8 @@ fn dialogDone(_: ?*anyopaque, list: [*c]const [*c]const u8, _: c_int) callconv(.
 fn watch(data: ?*anyopaque, ev: [*c]c.SDL_Event) callconv(.c) bool {
     const self: *App = @ptrCast(@alignCast(data));
     const e = ev.*;
-    if (e.type == c.SDL_EVENT_WINDOW_EXPOSED and e.window.data1 == 1 and self.shown) {
-        self.liveFrame();
+    if (e.type == c.SDL_EVENT_WINDOW_EXPOSED and e.window.data1 == 1 and self.shown and !self.driving) {
+        macwin.startLive(App.liveTick, self);
         return true;
     }
     if (self.driving) return true;
