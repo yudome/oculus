@@ -63,6 +63,12 @@ pub const Player = struct {
     vh: i64 = 0,
     idle: bool = true,
     kind: Kind = .none,
+    found: Kind = .none,
+    found_w: i64 = 0,
+    found_h: i64 = 0,
+    ready: bool = false,
+    got_loaded: bool = false,
+    got_tracks: bool = false,
     requested: u32 = 0,
     started: u32 = 0,
     title_buf: [256]u8 = undefined,
@@ -110,7 +116,7 @@ pub const Player = struct {
             .{ .sid, "sid", c.MPV_FORMAT_STRING },
             .{ .dwidth, "dwidth", c.MPV_FORMAT_INT64 },
             .{ .dheight, "dheight", c.MPV_FORMAT_INT64 },
-            .{ .tracks, "track-list/count", c.MPV_FORMAT_INT64 },
+            .{ .tracks, "track-list", c.MPV_FORMAT_NODE },
             .{ .title, "media-title", c.MPV_FORMAT_STRING },
             .{ .idle, "idle-active", c.MPV_FORMAT_FLAG },
         };
@@ -190,6 +196,12 @@ pub const Player = struct {
         var buf: [64]u8 = undefined;
         const opt = std.mem.printSentinel(&buf, "start={d:.3}", .{start}, 0) catch unreachable;
         self.kind = .none;
+        self.found = .none;
+        self.found_w = 0;
+        self.found_h = 0;
+        self.ready = false;
+        self.got_loaded = false;
+        self.got_tracks = false;
         self.requested +%= 1;
         self.vw = 0;
         self.vh = 0;
@@ -247,56 +259,65 @@ pub const Player = struct {
         self.setString("sid", s);
     }
 
-    fn getString(self: *Player, name: [*:0]const u8, out: []u8) ?[]u8 {
-        const raw = c.mpv_get_property_string(self.h, name) orelse return null;
-        defer c.mpv_free(raw);
-        const s = std.mem.span(raw);
-        const n = @min(s.len, out.len);
-        @memcpy(out[0..n], s[0..n]);
-        return out[0..n];
+    fn field(n: *const c.mpv_node, key: []const u8) ?*const c.mpv_node {
+        if (n.format != c.MPV_FORMAT_NODE_MAP) return null;
+        const l = n.u.list;
+        for (0..@intCast(l.*.num)) |i| if (std.mem.eql(u8, std.mem.span(l.*.keys[i]), key)) return &l.*.values[i];
+        return null;
     }
 
-    fn track(self: *Player, i: usize, name: []const u8, out: []u8) ?[]u8 {
-        var buf: [64]u8 = undefined;
-        return self.getString(std.mem.printSentinel(&buf, "track-list/{d}/{s}", .{ i, name }, 0) catch return null, out);
+    fn text(n: *const c.mpv_node, key: []const u8) ?[]const u8 {
+        const v = field(n, key) orelse return null;
+        return if (v.format == c.MPV_FORMAT_STRING) std.mem.span(v.u.string) else null;
     }
 
-    fn trackYes(self: *Player, i: usize, name: []const u8) bool {
-        var v: [8]u8 = undefined;
-        return std.mem.eql(u8, self.track(i, name, &v) orelse "", "yes");
+    fn number(n: *const c.mpv_node, key: []const u8) f64 {
+        const v = field(n, key) orelse return 0;
+        return if (v.format == c.MPV_FORMAT_INT64) @floatFromInt(v.u.int64) else if (v.format == c.MPV_FORMAT_DOUBLE) v.u.double_ else 0;
     }
 
-    fn scanTracks(self: *Player) void {
-        var val: [96]u8 = undefined;
-        const count = std.fmt.parseInt(usize, self.getString("track-list/count", &val) orelse return, 10) catch 0;
+    fn yes(n: *const c.mpv_node, key: []const u8) bool {
+        const v = field(n, key) orelse return false;
+        return v.format == c.MPV_FORMAT_FLAG and v.u.flag != 0;
+    }
+
+    fn scanTracks(self: *Player, list: *const c.mpv_node) void {
+        if (list.format != c.MPV_FORMAT_NODE_ARRAY) return;
+        const l = list.u.list;
+        const items: []const c.mpv_node = if (l.*.num > 0) l.*.values[0..@intCast(l.*.num)] else &.{};
+        if (items.len > 0) self.got_tracks = true;
         var video = false;
         var cover = false;
         var audio = false;
         self.sub_count = 0;
-        for (0..count) |i| {
-            const ty = self.track(i, "type", &val) orelse continue;
+        for (items) |*t| {
+            const ty = text(t, "type") orelse continue;
             if (std.mem.eql(u8, ty, "audio")) {
                 audio = true;
             } else if (std.mem.eql(u8, ty, "video")) {
-                if (self.trackYes(i, "albumart") or self.trackYes(i, "image")) cover = true else video = true;
+                if (yes(t, "albumart") or yes(t, "image")) cover = true else video = true;
+                if (self.found_w == 0) {
+                    const par = number(t, "demux-par");
+                    self.found_w = @intFromFloat(@round(number(t, "demux-w") * (if (par > 0) par else 1)));
+                    self.found_h = @intFromFloat(number(t, "demux-h"));
+                }
             } else if (std.mem.eql(u8, ty, "sub") and self.sub_count < self.subs.len) {
-                var t: Track = .{ .id = std.fmt.parseInt(i64, self.track(i, "id", &val) orelse continue, 10) catch continue };
-                var title_val: [96]u8 = undefined;
-                var lang: [32]u8 = undefined;
-                const tt = self.track(i, "title", &title_val);
-                const ll = self.track(i, "lang", &lang);
+                var s: Track = .{ .id = @intFromFloat(number(t, "id")) };
+                const tt = text(t, "title");
+                const ll = text(t, "lang");
                 const label = if (tt != null and ll != null)
-                    std.mem.print(&t.label, "{s} ({s})", .{ tt.?, ll.? })
+                    std.mem.print(&s.label, "{s} ({s})", .{ tt.?, ll.? })
                 else if (tt orelse ll) |x|
-                    std.mem.print(&t.label, "{s}", .{x})
+                    std.mem.print(&s.label, "{s}", .{x})
                 else
-                    std.mem.print(&t.label, "Track {d}", .{t.id});
-                t.len = if (label) |x| x.len else |_| 0;
-                self.subs[self.sub_count] = t;
+                    std.mem.print(&s.label, "Track {d}", .{s.id});
+                s.len = if (label) |x| x.len else |_| 0;
+                self.subs[self.sub_count] = s;
                 self.sub_count += 1;
             }
         }
-        self.kind = if (video) .video else if (!audio) .none else if (cover) .cover else .audio;
+        self.found = if (video) .video else if (!audio) .none else if (cover) .cover else .audio;
+        if (self.ready) self.kind = self.found;
     }
 
     pub fn poll(self: *Player) Changes {
@@ -309,9 +330,7 @@ pub const Player = struct {
                 c.MPV_EVENT_SHUTDOWN => ch.shutdown = true,
                 c.MPV_EVENT_START_FILE => self.started +%= 1,
                 c.MPV_EVENT_FILE_LOADED => if (self.started == self.requested) {
-                    self.scanTracks();
-                    ch.loaded = true;
-                    ch.tracks = true;
+                    self.got_loaded = true;
                 },
                 c.MPV_EVENT_VIDEO_RECONFIG => ch.reconfig = true,
                 c.MPV_EVENT_END_FILE => {
@@ -325,6 +344,16 @@ pub const Player = struct {
                 },
                 else => {},
             }
+        }
+        if (self.got_loaded and self.got_tracks and !self.ready) {
+            ch.loaded = true;
+            self.ready = true;
+            self.kind = self.found;
+            if (self.vw == 0) {
+                self.vw = self.found_w;
+                self.vh = self.found_h;
+            }
+            ch.tracks = true;
         }
         return ch;
     }
@@ -346,16 +375,16 @@ pub const Player = struct {
             .speed => self.speed = if (dbl > 0) dbl else 1,
             .loop => self.looping = str.len > 0 and !std.mem.eql(u8, str, "no"),
             .sid => self.sid = std.fmt.parseInt(i64, str, 10) catch 0,
-            .dwidth => {
+            .dwidth => if (int > 0) {
                 self.vw = int;
                 ch.reconfig = true;
             },
-            .dheight => {
+            .dheight => if (int > 0) {
                 self.vh = int;
                 ch.reconfig = true;
             },
             .tracks => {
-                if (!self.idle and self.started == self.requested) self.scanTracks();
+                if (p.format == c.MPV_FORMAT_NODE and data != null and self.started == self.requested) self.scanTracks(@ptrCast(@alignCast(data)));
                 ch.tracks = true;
             },
             .title => {

@@ -180,6 +180,7 @@ pub const App = struct {
     }
 
     fn init(self: *App, gpa: std.mem.Allocator, io: Io, environ: *std.process.Environ.Map, driving: bool) !void {
+        if (macos) macwin.early();
         _ = c.SDL_SetAppMetadata("Oculus", "0.1.0", "app.oculus");
         _ = c.SDL_SetHint(c.SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         _ = c.SDL_SetHint(c.SDL_HINT_VIDEO_WAYLAND_ALLOW_LIBDECOR, "0");
@@ -800,7 +801,7 @@ pub const App = struct {
         const bg = if (self.floating()) gl.Color.black(1) else pill.flat_bg;
         c.glClearColor(bg.r, bg.g, bg.b, 1);
         c.glClear(c.GL_COLOR_BUFFER_BIT);
-        if (self.floating()) self.mp.render(self.r.target, pw, ph, block);
+        if (self.floating() or (self.has_file and !self.shown)) self.mp.render(self.r.target, pw, ph, block);
         c.glViewport(0, 0, pw, ph);
         self.r.begin(win[0], win[1], pw, ph);
         if (!self.has_file) {
@@ -843,13 +844,13 @@ pub const App = struct {
             self.live = false;
             _ = c.SDL_GL_SetSwapInterval(1);
         }
-        if (self.dirty and self.shown) {
+        if (self.dirty and (self.shown or self.has_file)) {
             self.dirty = false;
             self.draw(true);
         }
         var wait = timeout;
         if (limit >= 0) wait = if (wait < 0) limit else @min(wait, limit);
-        const got = if (self.dirty and self.shown) c.SDL_PollEvent(&ev) else if (wait < 0) c.SDL_WaitEvent(&ev) else c.SDL_WaitEventTimeout(&ev, wait);
+        const got = if (self.dirty and (self.shown or self.has_file)) c.SDL_PollEvent(&ev) else if (wait < 0) c.SDL_WaitEvent(&ev) else c.SDL_WaitEventTimeout(&ev, wait);
         if (got) {
             self.handle(&ev);
             while (c.SDL_PollEvent(&ev)) self.handle(&ev);

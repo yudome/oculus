@@ -55,6 +55,12 @@ pub fn showChrome(window: *c.SDL_Window, visible: bool) void {
     objc.send(void, animator, "setAlphaValue:", .{if (visible) @as(f64, 1) else 0});
 }
 
+pub fn early() void {
+    const defaults = objc.send(Id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
+    objc.send(void, defaults, "setBool:forKey:", .{ true, objc.string("ApplePersistenceIgnoreState") });
+    objc.send(void, defaults, "setBool:forKey:", .{ false, objc.string("NSQuitAlwaysKeepsWindows") });
+}
+
 pub fn activate() void {
     const app = objc.send(Id, objc.class("NSApplication"), "sharedApplication", .{});
     objc.send(void, app, "activateIgnoringOtherApps:", .{true});
