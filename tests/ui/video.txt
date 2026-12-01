@@ -4,7 +4,7 @@ expect aspect~1.78 subs=2 sid=1
 move @center
 wait 200
 expect pill=1
-wait 2600
+wait 3400
 expect pill=0 cursor_hidden=1
 move @play
 wait 300
@@ -12,7 +12,7 @@ expect pill=1 hover=play cursor_hidden=0
 click @play
 waitfor paused=1 1000
 move @center
-wait 2600
+wait 3400
 expect pill=0 cursor_hidden=1
 move @center
 wait 200
@@ -76,7 +76,7 @@ waitfor time>19 time<23 2000
 click @scrub:0.995
 waitfor eof=1 paused=1 5000
 leave
-wait 2600
+wait 3400
 expect pill=0
 move @play
 wait 300

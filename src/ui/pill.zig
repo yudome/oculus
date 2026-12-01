@@ -5,12 +5,13 @@ const Text = @import("text.zig").Text;
 const Rect = gl.Rect;
 const Color = gl.Color;
 
-pub const height: f32 = 58;
+pub const height: f32 = 66;
 pub const margin: f32 = 10;
+pub const lift: f32 = 28;
 pub const radius: f32 = 16;
-pub const window_width: f32 = 380;
-pub const window_height: f32 = 84;
-pub const time_size: f32 = 11;
+pub const window_width: f32 = 400;
+pub const window_height: f32 = 92;
+pub const time_size: f32 = 12;
 pub const title_size: f32 = 13;
 
 pub const tint = Color.rgba(0.08, 0.08, 0.09, 1);
@@ -76,17 +77,17 @@ fn square(cx: f32, cy: f32, size: f32) Rect {
 pub fn layout(text: *Text, win_w: f32, win_h: f32, floating: bool, top_inset: f32, has_subs: bool, duration: f64, title: bool) Layout {
     const long = duration >= 3600;
     const body: Rect = if (floating) blk: {
-        const w = std.math.clamp(win_w - 2 * margin, @min(280, win_w - 8), 420);
-        break :blk .{ .x = (win_w - w) / 2, .y = win_h - height - margin, .w = w, .h = height };
+        const w = std.math.clamp(win_w - 2 * margin, @min(300, win_w - 8), 460);
+        break :blk .{ .x = (win_w - w) / 2, .y = win_h - height - lift, .w = w, .h = height };
     } else .{ .x = 0, .y = top_inset, .w = win_w, .h = win_h - top_inset };
-    const pad: f32 = 10;
-    const row1 = body.y + 19;
-    const row2 = body.y + body.h - 16;
-    const vol_icon = square(body.x + pad + 10, row1, 22);
-    const vol_w: f32 = if (body.w > 340) 56 else 42;
+    const pad: f32 = 12;
+    const row1 = body.y + 22;
+    const row2 = body.y + body.h - 18;
+    const vol_icon = square(body.x + pad + 11, row1, 24);
+    const vol_w: f32 = if (body.w > 360) 60 else 44;
     const volume_bar: Rect = .{ .x = vol_icon.x + vol_icon.w + 2, .y = row1 - 7, .w = vol_w, .h = 14 };
-    const more = square(body.x + body.w - pad - 10, row1, 22);
-    const subs: ?Rect = if (has_subs) square(more.x - 14, row1, 22) else null;
+    const more = square(body.x + body.w - pad - 11, row1, 24);
+    const subs: ?Rect = if (has_subs) square(more.x - 16, row1, 24) else null;
     const sample = if (long) "0:00:00" else "00:00";
     const tw = text.measure(sample, time_size, true) + 2;
     const elapsed: Rect = .{ .x = body.x + pad + 2, .y = row2 - 7, .w = tw, .h = 14 };
@@ -99,9 +100,9 @@ pub fn layout(text: *Text, win_w: f32, win_h: f32, floating: bool, top_inset: f3
         .floating = floating,
         .volume_icon = vol_icon,
         .volume_bar = volume_bar,
-        .rewind = square(body.cx() - 34, row1, 28),
-        .play = square(body.cx(), row1, 30),
-        .forward = square(body.cx() + 34, row1, 28),
+        .rewind = square(body.cx() - 38, row1, 30),
+        .play = square(body.cx(), row1, 34),
+        .forward = square(body.cx() + 38, row1, 30),
         .subs = subs,
         .more = more,
         .elapsed = elapsed,
@@ -150,18 +151,18 @@ pub fn draw(r: *gl.Renderer, text: *Text, l: *const Layout, v: View) void {
     if (l.floating) {
         r.frost(l.body, tint.fade(a), tint_strength, radius);
     }
-    button(r, text, l.volume_icon, glyph.volume(v.volume, v.muted), 15, v, .volume_icon);
+    button(r, text, l.volume_icon, glyph.volume(v.volume, v.muted), 16, v, .volume_icon);
     const vol_track: Rect = .{ .x = l.volume_bar.x, .y = l.volume_bar.cy() - 2, .w = l.volume_bar.w, .h = 4 };
     bar(r, vol_track, if (v.muted) 0 else v.volume / 100, a, if (v.hover == .volume_bar or v.pressed == .volume_bar) 5 else 4);
-    button(r, text, l.rewind, glyph.rewind, 18, v, .rewind);
-    button(r, text, l.play, if (v.paused) glyph.play else glyph.pause, 22, v, .play);
-    button(r, text, l.forward, glyph.fast_forward, 18, v, .forward);
-    if (l.subs) |s| button(r, text, s, glyph.subtitles, 15, v, .subs);
+    button(r, text, l.rewind, glyph.rewind, 20, v, .rewind);
+    button(r, text, l.play, if (v.paused) glyph.play else glyph.pause, 24, v, .play);
+    button(r, text, l.forward, glyph.fast_forward, 20, v, .forward);
+    if (l.subs) |s| button(r, text, s, glyph.subtitles, 16, v, .subs);
     if (l.subs != null and v.subs_on) {
         const s = l.subs.?;
         r.rect(.{ .x = s.cx() - 5, .y = s.y + s.h - 3, .w = 10, .h = 2 }, Color.white(a * 0.9), 1);
     }
-    button(r, text, l.more, glyph.more, 15, v, .more);
+    button(r, text, l.more, glyph.more, 16, v, .more);
     var buf: [32]u8 = undefined;
     const time_col = Color.white(a * 0.92);
     const base = l.elapsed.cy() + text.capHeight(time_size) / 2;
