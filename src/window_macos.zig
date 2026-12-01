@@ -4,6 +4,22 @@ const Id = objc.Id;
 
 pub const top_inset: f32 = 28;
 
+pub fn titlebarHeight(window: *c.SDL_Window) f32 {
+    const win = nsWindow(window) orelse return top_inset;
+    const frame = objc.rect(win, "frame");
+    const content = objc.rect(win, "contentLayoutRect");
+    const h: f32 = @floatCast(frame.h - content.h);
+    return if (h > 10 and h < 80) h else top_inset;
+}
+
+pub fn trackMouse(window: *c.SDL_Window) void {
+    const win = nsWindow(window) orelse return;
+    const view = objc.send(Id, win, "contentView", .{}) orelse return;
+    const options: u64 = 0x01 | 0x02 | 0x80 | 0x200;
+    const area = objc.send(Id, objc.send(Id, objc.class("NSTrackingArea"), "alloc", .{}), "initWithRect:options:owner:userInfo:", .{ objc.Rect{ .x = 0, .y = 0, .w = 0, .h = 0 }, options, view, @as(Id, null) });
+    objc.send(void, view, "addTrackingArea:", .{area});
+}
+
 const full_size_content: u64 = 1 << 15;
 
 fn nsWindow(window: *c.SDL_Window) Id {

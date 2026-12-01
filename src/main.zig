@@ -22,6 +22,7 @@ const idle_ms = 2000;
 const top_inset: f32 = if (macos) macwin.top_inset else 0;
 const fade_in_ms: f32 = 140;
 const fade_out_ms: f32 = 320;
+const fade_out_slow_ms: f32 = 900;
 
 pub const Size = struct { w: i32, h: i32 };
 
@@ -109,6 +110,7 @@ pub const App = struct {
     exe_buf: [4096:0]u8 = undefined,
     exe: ?[*:0]const u8 = null,
     driving: bool = false,
+    titlebar: f32 = top_inset,
     live: bool = false,
     draws: u64 = 0,
     events: u64 = 0,
@@ -142,7 +144,7 @@ pub const App = struct {
     }
 
     fn inset(self: *const App) f32 {
-        return if (self.fullscreen) 0 else top_inset;
+        return if (self.fullscreen) 0 else self.titlebar;
     }
 
     fn layout(self: *App) pill.Layout {
@@ -223,6 +225,8 @@ pub const App = struct {
         } else |_| {}
         if (macos) {
             macwin.setup(window);
+            self.titlebar = macwin.titlebarHeight(window);
+            if (!driving) macwin.trackMouse(window);
             _ = c.SDL_AddEventWatch(watch, self);
         } else if (!driving) {
             _ = c.SDL_SetWindowHitTest(window, hitTest, self);
@@ -344,8 +348,8 @@ pub const App = struct {
         const max_h = @as(f64, @floatFromInt(area.h)) * 0.8;
         const size: Size = switch (shape) {
             .none => unreachable,
-            .drop => .{ .w = @intFromFloat(dropzone.width), .h = @intFromFloat(dropzone.height + top_inset) },
-            .pill => .{ .w = @intFromFloat(pill.window_width), .h = @intFromFloat(pill.window_height + top_inset) },
+            .drop => .{ .w = @intFromFloat(dropzone.width), .h = @intFromFloat(dropzone.height + self.titlebar) },
+            .pill => .{ .w = @intFromFloat(pill.window_width), .h = @intFromFloat(pill.window_height + self.titlebar) },
             .cover => blk: {
                 const s = coverSide(max_w, max_h);
                 break :blk .{ .w = s, .h = s };
@@ -392,7 +396,10 @@ pub const App = struct {
             const ny = std.math.clamp(cy - @divTrunc(size.h, 2), area.y, @max(area.y, area.y + area.h - size.h));
             _ = c.SDL_SetWindowPosition(self.window, nx, ny);
         }
-        if (macos) macwin.setup(self.window);
+        if (macos) {
+            macwin.setup(self.window);
+            self.titlebar = macwin.titlebarHeight(self.window);
+        }
     }
 
     fn sameAspect(self: *App, size: Size) bool {
@@ -720,7 +727,7 @@ pub const App = struct {
         const target = self.pillTarget();
         const goal: f32 = if (target) 1 else 0;
         if (self.alpha != goal) {
-            const k = dt / (if (target) fade_in_ms else fade_out_ms);
+            const k = dt / (if (target) fade_in_ms else if (self.mouse_in) fade_out_slow_ms else fade_out_ms);
             self.alpha = if (target) @min(1, self.alpha + @max(k, 0.0001)) else @max(0, self.alpha - @max(k, 0.0001));
             self.dirty = true;
             timeout = 16;
@@ -826,7 +833,7 @@ pub const App = struct {
         } else if (self.shape != .drop and self.shape != .none) {
             const a = self.alpha;
             if (self.floating() and (a > 0 or self.pop != .none)) self.r.captureBlur();
-            if (macos and self.floating() and !self.fullscreen) self.r.frost(.{ .x = 0, .y = 0, .w = win[0], .h = top_inset }, pill.tint.fade(a), pill.tint_strength, 0);
+            if (macos and self.floating() and !self.fullscreen) self.r.frost(.{ .x = 0, .y = 0, .w = win[0], .h = self.titlebar }, pill.tint.fade(a), pill.tint_strength, 0);
             const l = self.layout();
             const shown_time = if (self.drag == .scrub) self.drag_time else self.mp.time;
             pill.draw(&self.r, &self.text, &l, .{
@@ -916,7 +923,7 @@ pub const App = struct {
         if (eq(u8, k, "cursor_hidden")) return b(self.cursor_hidden);
         if (eq(u8, k, "has_file")) return b(self.has_file);
         if (eq(u8, k, "thumb")) return b(self.thumb_bucket >= 0);
-        const num: ?f64 = if (eq(u8, k, "time")) self.mp.time else if (eq(u8, k, "duration")) self.mp.duration else if (eq(u8, k, "volume")) self.mp.volume else if (eq(u8, k, "speed")) self.mp.speed else if (eq(u8, k, "sid")) @floatFromInt(self.mp.sid) else if (eq(u8, k, "subs")) @floatFromInt(self.mp.sub_count) else if (eq(u8, k, "pill")) self.alpha else if (eq(u8, k, "aspect")) win[0] / win[1] else if (eq(u8, k, "draws")) @floatFromInt(self.draws -| self.mark_draws) else if (eq(u8, k, "events")) @floatFromInt(self.events -| self.mark_events) else if (eq(u8, k, "w")) win[0] else if (eq(u8, k, "h")) win[1] else if (eq(u8, k, "pw")) @floatFromInt(pw) else if (eq(u8, k, "ph")) @floatFromInt(ph) else if (eq(u8, k, "vw")) @floatFromInt(self.mp.vw) else if (eq(u8, k, "vh")) @floatFromInt(self.mp.vh) else null;
+        const num: ?f64 = if (eq(u8, k, "time")) self.mp.time else if (eq(u8, k, "duration")) self.mp.duration else if (eq(u8, k, "volume")) self.mp.volume else if (eq(u8, k, "speed")) self.mp.speed else if (eq(u8, k, "sid")) @floatFromInt(self.mp.sid) else if (eq(u8, k, "subs")) @floatFromInt(self.mp.sub_count) else if (eq(u8, k, "pill")) self.alpha else if (eq(u8, k, "aspect")) win[0] / win[1] else if (eq(u8, k, "titlebar")) self.titlebar else if (eq(u8, k, "draws")) @floatFromInt(self.draws -| self.mark_draws) else if (eq(u8, k, "events")) @floatFromInt(self.events -| self.mark_events) else if (eq(u8, k, "w")) win[0] else if (eq(u8, k, "h")) win[1] else if (eq(u8, k, "pw")) @floatFromInt(pw) else if (eq(u8, k, "ph")) @floatFromInt(ph) else if (eq(u8, k, "vw")) @floatFromInt(self.mp.vw) else if (eq(u8, k, "vh")) @floatFromInt(self.mp.vh) else null;
         const v = num orelse return null;
         return std.mem.print(buf, "{d:.2}", .{v}) catch null;
     }
